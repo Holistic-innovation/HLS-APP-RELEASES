@@ -1,0 +1,108 @@
+name: Verify draft APK
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing draft release tag
+        required: true
+        type: string
+      asset:
+        description: Exact APK asset filename
+        required: true
+        type: string
+      baseline_asset:
+        description: Original trusted APK asset filename in the same draft (optional)
+        required: false
+        type: string
+      package_id:
+        description: Expected production Android package ID (optional for inspection)
+        required: false
+        type: string
+      signer_sha256:
+        description: Trusted existing signer SHA-256 (optional for inspection)
+        required: false
+        type: string
+      previous_code:
+        description: Previous production version code (optional for inspection)
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      ASSET: ${{ inputs.asset }}
+      BASELINE: ${{ inputs.baseline_asset }}
+      EXPECTED_PACKAGE: ${{ inputs.package_id }}
+      EXPECTED_SIGNER: ${{ inputs.signer_sha256 }}
+      PREVIOUS_CODE: ${{ inputs.previous_code }}
+    steps:
+      - name: Inspect draft release binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$ ]]
+          [[ "$ASSET" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,180}\.apk$ ]]
+          [[ -z "$BASELINE" || "$BASELINE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,180}\.apk$ ]]
+          [[ "${ASSET,,}" != *central*admin* ]]
+          [[ "${BASELINE,,}" != *central*admin* ]]
+          [[ -z "$BASELINE" || "$BASELINE" != "$ASSET" ]]
+          [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$sdk"
+          tools="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          test -x "$tools/apksigner"
+          test -x "$tools/aapt"
+          inspect() {
+            local file="$1" meta cert
+            "$tools/apksigner" verify --verbose --print-certs "$file" > "$file.certs"
+            "$tools/aapt" dump badging "$file" > "$file.badging"
+            grep -m1 '^package:' "$file.badging"
+            grep -E '^Signer #[0-9]+ certificate SHA-256 digest:' "$file.certs"
+            sha256sum "$file"
+            stat -c 'Bytes: %s' "$file"
+          }
+          gh release download "$TAG" --pattern "$ASSET" --dir "$work"
+          test -f "$work/$ASSET"
+          inspect "$work/$ASSET"
+          package="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" "$work/$ASSET.badging" | head -n1)"
+          code="$(sed -n "s/^package: .*versionCode='\([^']*\)'.*/\1/p" "$work/$ASSET.badging" | head -n1)"
+          signer="$(sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p' "$work/$ASSET.certs" | tr '[:upper:]' '[:lower:]' | sort -u)"
+          [[ "$package" =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]]
+          [[ "$code" =~ ^[0-9]+$ ]]
+          [[ "$signer" =~ ^[a-f0-9]{64}$ ]] || { echo "Multiple signers or unsupported certificate format; manual review required"; exit 1; }
+          if [[ -n "$BASELINE" ]]; then
+            gh release download "$TAG" --pattern "$BASELINE" --dir "$work"
+            inspect "$work/$BASELINE"
+            old_package="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" "$work/$BASELINE.badging" | head -n1)"
+            old_code="$(sed -n "s/^package: .*versionCode='\([^']*\)'.*/\1/p" "$work/$BASELINE.badging" | head -n1)"
+            old_signer="$(sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p' "$work/$BASELINE.certs" | tr '[:upper:]' '[:lower:]' | sort -u)"
+            [[ "$package" == "$old_package" && "$signer" == "$old_signer" ]]
+            [[ "$old_code" =~ ^[0-9]+$ ]]
+            (( 10#$code > 10#$old_code ))
+          fi
+          [[ -z "$EXPECTED_PACKAGE" || "$package" == "$EXPECTED_PACKAGE" ]]
+          [[ -z "$EXPECTED_SIGNER" || "$signer" == "${EXPECTED_SIGNER,,}" ]]
+          if [[ -n "$PREVIOUS_CODE" ]]; then
+            [[ "$PREVIOUS_CODE" =~ ^[0-9]+$ ]]
+            (( 10#$code > 10#$PREVIOUS_CODE ))
+          fi
+          {
+            echo '## APK inspection evidence'
+            echo '- APK cryptographic signature verified by Android apksigner.'
+            printf -- '- Package: `%s`\n- Version code: `%s`\n- Signer SHA-256: `%s`\n' "$package" "$code" "$signer"
+            printf -- '- Binary SHA-256: `%s`\n- Bytes: %s\n' "$(sha256sum "$work/$ASSET" | cut -d' ' -f1)" "$(stat -c %s "$work/$ASSET")"
+            if [[ -n "$BASELINE" || ( -n "$EXPECTED_PACKAGE" && -n "$EXPECTED_SIGNER" && -n "$PREVIOUS_CODE" ) ]]; then
+              echo '- Supplied comparison checks passed. Independently establish the trustworthiness of the baseline.'
+            else
+              echo '- Inspection only: trusted baseline comparison incomplete.'
+            fi
+            echo '- No device installation test, publication or release approval performed.'
+          } >> "$GITHUB_STEP_SUMMARY"
