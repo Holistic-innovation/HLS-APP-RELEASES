@@ -58,14 +58,8 @@ jobs:
           adb="$sdk/platform-tools/adb"
           # Install the emulator's Linux runtime libraries before starting QEMU.
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libpulse0 libasound2t64 libnss3 libx11-6 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 libxdamage1 libxfixes3 libgl1 libegl1 libdrm2 libgbm1 libxcb-cursor0 libxkbcommon-x11-0
-          qemu="$sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64"
-          test -x "$qemu"
-          ldd "$qemu" | tee qemu-libraries.txt
-          if grep -F 'not found' qemu-libraries.txt; then
-            echo 'Missing QEMU runtime libraries; no installation attempted.' >&2
-            exit 1
-          fi
+          sudo apt-get install -y --no-install-recommends libtcmalloc-minimal4t64 libpulse0 libasound2t64 libnss3 libx11-6 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 libxdamage1 libxfixes3 libgl1 libegl1 libdrm2 libgbm1 libxcb-cursor0 libxkbcommon-x11-0
+          # The SDK launcher configures the paths for its bundled QEMU libraries.
           "$emulator" -version
           "$emulator" -accel-check
           "$adb" start-server
@@ -108,5 +102,11 @@ jobs:
           grep -Fx Success install-result.txt
           "$adb" -s emulator-5554 shell pm path "$PACKAGE" | grep '^package:'
           "$adb" -s emulator-5554 shell dumpsys package "$PACKAGE" | grep -E 'versionCode=200008([[:space:]]|$)'
+          component="$("$adb" -s emulator-5554 shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$PACKAGE" | tr -d '\r' | tail -1)"
+          [[ "$component" == "$PACKAGE/"* ]]
+          "$adb" -s emulator-5554 shell am start -W -n "$component" | tee launch-result.txt
+          grep -Fx 'Status: ok' launch-result.txt
+          sleep 5
+          "$adb" -s emulator-5554 shell pidof "$PACKAGE"
           echo 'Fresh Android 13 emulator installation passed. No physical device, upgrade, production login or synchronisation test performed.' >> "$GITHUB_STEP_SUMMARY"
           echo 'No App Centre activation or database changes performed.' >> "$GITHUB_STEP_SUMMARY"
