@@ -64,7 +64,8 @@ jobs:
           trap 'rm -rf "$work"' EXIT
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           test -n "$sdk"
-          tools="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          tools="$sdk/build-tools/35.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then "$sdk/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'; fi
           test -x "$tools/apksigner"
           test -x "$tools/aapt"
           inspect() {
