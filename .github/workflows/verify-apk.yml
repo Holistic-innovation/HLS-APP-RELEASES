@@ -52,7 +52,12 @@ jobs:
           [[ "${ASSET,,}" != *central*admin* ]]
           [[ "${BASELINE,,}" != *central*admin* ]]
           [[ -z "$BASELINE" || "$BASELINE" != "$ASSET" ]]
-          [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]
+          release_id="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" | jq -rs --arg tag "$TAG" 'add | map(select(.draft and .tag_name == $tag)) | if length == 1 then .[0].id else error("Draft tag unavailable to this workflow") end')"
+          download_asset() {
+            local name="$1" asset_id
+            asset_id="$(gh api --paginate "repos/$GH_REPO/releases/$release_id/assets?per_page=100" | jq -rs --arg name "$name" 'add | map(select(.name == $name and .state == "uploaded")) | if length == 1 then .[0].id else error("Draft asset unavailable") end')"
+            gh api -H 'Accept: application/octet-stream' "repos/$GH_REPO/releases/assets/$asset_id" > "$work/$name"
+          }
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -69,7 +74,7 @@ jobs:
             sha256sum "$file"
             stat -c 'Bytes: %s' "$file"
           }
-          gh release download "$TAG" --pattern "$ASSET" --dir "$work"
+          download_asset "$ASSET"
           test -f "$work/$ASSET"
           inspect "$work/$ASSET"
           package="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" "$work/$ASSET.badging" | head -n1)"
@@ -79,7 +84,7 @@ jobs:
           [[ "$code" =~ ^[0-9]+$ ]]
           [[ "$signer" =~ ^[a-f0-9]{64}$ ]] || { echo "Multiple signers or unsupported certificate format; manual review required"; exit 1; }
           if [[ -n "$BASELINE" ]]; then
-            gh release download "$TAG" --pattern "$BASELINE" --dir "$work"
+            download_asset "$BASELINE"
             inspect "$work/$BASELINE"
             old_package="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" "$work/$BASELINE.badging" | head -n1)"
             old_code="$(sed -n "s/^package: .*versionCode='\([^']*\)'.*/\1/p" "$work/$BASELINE.badging" | head -n1)"
