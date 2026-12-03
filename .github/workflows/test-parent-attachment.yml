@@ -14,7 +14,7 @@ concurrency:
 jobs:
   test:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.release.tag_name == 'parent-v.2.0.8'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
       GH_REPO: ${{ github.repository }}
@@ -56,6 +56,16 @@ jobs:
           "$sdk/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' 'system-images;android-33;google_apis;x86_64'
           emulator="$sdk/emulator/emulator"
           adb="$sdk/platform-tools/adb"
+          # Install the emulator's Linux runtime libraries before starting QEMU.
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0 libasound2t64 libnss3 libx11-6 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 libxdamage1 libxfixes3 libgl1 libegl1 libdrm2 libgbm1 libxcb-cursor0 libxkbcommon-x11-0
+          qemu="$sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64"
+          test -x "$qemu"
+          ldd "$qemu" | tee qemu-libraries.txt
+          if grep -F 'not found' qemu-libraries.txt; then
+            echo 'Missing QEMU runtime libraries; no installation attempted.' >&2
+            exit 1
+          fi
           "$emulator" -version
           "$emulator" -accel-check
           "$adb" start-server
