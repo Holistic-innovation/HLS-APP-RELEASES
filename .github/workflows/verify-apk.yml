@@ -26,10 +26,12 @@ on:
         description: Previous production version code (optional for inspection)
         required: false
         type: string
-permissions:
-  contents: read
+permissions: {}
 jobs:
   inspect:
+    # GitHub requires push access to enumerate unpublished releases.
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
