@@ -51,21 +51,52 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP"
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          test -e /dev/kvm
+          test -c /dev/kvm
           sudo chmod a+rw /dev/kvm
           "$sdk/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' 'system-images;android-33;google_apis;x86_64'
-          echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n hls_parent_qa -k 'system-images;android-33;google_apis;x86_64' --force
-          "$sdk/emulator/emulator" -avd hls_parent_qa -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
-          emulator_pid=$!
-          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          emulator="$sdk/emulator/emulator"
           adb="$sdk/platform-tools/adb"
-          timeout 180 "$adb" wait-for-device
-          timeout 240 bash -c 'while [[ "$("$1" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" != 1 ]]; do sleep 5; done' _ "$adb"
-          "$adb" shell svc wifi disable
-          "$adb" shell svc data disable
-          "$adb" install "$APK" | tee install-result.txt
+          "$emulator" -version
+          "$emulator" -accel-check
+          "$adb" start-server
+          printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n hls_parent_qa -k 'system-images;android-33;google_apis;x86_64' --force
+          "$emulator" -list-avds
+          "$emulator" -avd hls_parent_qa -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -accel on -memory 2048 -cores 2 -camera-front none -camera-back none > emulator.log 2>&1 &
+          emulator_pid=$!
+          cleanup() {
+            rc=$?
+            set +e
+            if [ "$rc" -ne 0 ]; then
+              echo '::group::Emulator startup and test diagnostics'
+              tail -n 160 emulator.log
+              "$adb" devices -l
+              timeout 15 "$adb" -s emulator-5554 logcat -d -t 100
+              echo '::endgroup::'
+            fi
+            kill "$emulator_pid" 2>/dev/null || true
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          ready=0
+          for attempt in $(seq 1 120); do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo 'Emulator exited before Android was ready.' >&2
+              exit 1
+            fi
+            if [[ "$(timeout 5 "$adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]] && timeout 5 "$adb" -s emulator-5554 shell pm path android | grep -q '^package:'; then
+              ready=1
+              break
+            fi
+            if (( attempt % 12 == 0 )); then echo "Boot progress: check $attempt of 120"; "$adb" devices -l; fi
+            sleep 5
+          done
+          test "$ready" = 1 || { echo 'Android did not finish booting; no APK installation attempted.' >&2; exit 1; }
+          echo 'Android boot and package manager ready.'
+          "$adb" -s emulator-5554 shell svc wifi disable
+          "$adb" -s emulator-5554 shell svc data disable
+          timeout 120 "$adb" -s emulator-5554 install "$APK" | tee install-result.txt
           grep -Fx Success install-result.txt
-          "$adb" shell pm path "$PACKAGE" | grep '^package:'
-          "$adb" shell dumpsys package "$PACKAGE" | grep -E 'versionCode=200008([[:space:]]|$)'
+          "$adb" -s emulator-5554 shell pm path "$PACKAGE" | grep '^package:'
+          "$adb" -s emulator-5554 shell dumpsys package "$PACKAGE" | grep -E 'versionCode=200008([[:space:]]|$)'
           echo 'Fresh Android 13 emulator installation passed. No physical device, upgrade, production login or synchronisation test performed.' >> "$GITHUB_STEP_SUMMARY"
           echo 'No App Centre activation or database changes performed.' >> "$GITHUB_STEP_SUMMARY"
