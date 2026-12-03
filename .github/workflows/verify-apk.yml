@@ -33,7 +33,7 @@ jobs:
     permissions:
       contents: write
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -112,5 +112,80 @@ jobs:
             else
               echo '- Inspection only: trusted baseline comparison incomplete.'
             fi
-            echo '- No device installation test, publication or release approval performed.'
+            echo '- The next step tests installation and launch on Android 13.'
           } >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$RUNNER_TEMP/hls-inspected"
+          cp "$work/$ASSET" "$RUNNER_TEMP/hls-inspected/candidate.apk"
+          printf 'PACKAGE=%s\nCODE=%s\n' "$package" "$code" >> "$GITHUB_ENV"
+      - name: Install and launch the inspected APK on Android 13
+        shell: bash
+        env:
+          GH_TOKEN: ''
+          APK: candidate.apk
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/hls-inspected"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' 'system-images;android-33;google_apis;x86_64'
+          emulator="$sdk/emulator/emulator"
+          adb="$sdk/platform-tools/adb"
+          # Install the emulator's Linux runtime libraries before starting QEMU.
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libtcmalloc-minimal4t64 libpulse0 libasound2t64 libnss3 libx11-6 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 libxdamage1 libxfixes3 libgl1 libegl1 libdrm2 libgbm1 libxcb-cursor0 libxkbcommon-x11-0
+          # The SDK launcher configures the paths for its bundled QEMU libraries.
+          "$emulator" -version
+          "$emulator" -accel-check
+          "$adb" start-server
+          export ANDROID_USER_HOME="$RUNNER_TEMP/hls-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n hls_apk_qa -k 'system-images;android-33;google_apis;x86_64' --force --device pixel_2 --path "$ANDROID_AVD_HOME/hls_apk_qa.avd"
+          test -s "$ANDROID_AVD_HOME/hls_apk_qa.ini"
+          "$emulator" -list-avds | grep -Fx hls_apk_qa
+          "$emulator" -avd hls_apk_qa -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -accel on -memory 2048 -cores 2 -camera-front none -camera-back none > emulator.log 2>&1 &
+          emulator_pid=$!
+          cleanup() {
+            rc=$?
+            set +e
+            if [ "$rc" -ne 0 ]; then
+              echo '::group::Emulator startup and test diagnostics'
+              tail -n 160 emulator.log
+              "$adb" devices -l
+              timeout 15 "$adb" -s emulator-5554 logcat -d -t 100
+              echo '::endgroup::'
+            fi
+            kill "$emulator_pid" 2>/dev/null || true
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          ready=0
+          for attempt in $(seq 1 120); do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo 'Emulator exited before Android was ready.' >&2
+              exit 1
+            fi
+            if [[ "$(timeout 5 "$adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]] && timeout 5 "$adb" -s emulator-5554 shell pm path android | grep -q '^package:'; then
+              ready=1
+              break
+            fi
+            if (( attempt % 12 == 0 )); then echo "Boot progress: check $attempt of 120"; "$adb" devices -l; fi
+            sleep 5
+          done
+          test "$ready" = 1 || { echo 'Android did not finish booting; no APK installation attempted.' >&2; exit 1; }
+          echo 'Android boot and package manager ready.'
+          "$adb" -s emulator-5554 shell svc wifi disable
+          "$adb" -s emulator-5554 shell svc data disable
+          timeout 120 "$adb" -s emulator-5554 install "$APK" | tee install-result.txt
+          grep -Fx Success install-result.txt
+          "$adb" -s emulator-5554 shell pm path "$PACKAGE" | grep '^package:'
+          "$adb" -s emulator-5554 shell dumpsys package "$PACKAGE" | grep -E "versionCode=$CODE([[:space:]]|$)"
+          component="$("$adb" -s emulator-5554 shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$PACKAGE" | tr -d '\r' | tail -1)"
+          [[ "$component" == "$PACKAGE/"* ]]
+          "$adb" -s emulator-5554 shell am start -W -n "$component" | tee launch-result.txt
+          grep -Fx 'Status: ok' launch-result.txt
+          sleep 5
+          "$adb" -s emulator-5554 shell pidof "$PACKAGE"
+          echo 'Fresh Android 13 emulator installation passed. No physical device, upgrade, production login or synchronisation test performed.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'No App Centre activation or database changes performed.' >> "$GITHUB_STEP_SUMMARY"
