@@ -63,8 +63,12 @@ jobs:
           "$emulator" -version
           "$emulator" -accel-check
           "$adb" start-server
-          printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n hls_parent_qa -k 'system-images;android-33;google_apis;x86_64' --force
-          "$emulator" -list-avds
+          export ANDROID_USER_HOME="$RUNNER_TEMP/hls-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n hls_parent_qa -k 'system-images;android-33;google_apis;x86_64' --force --device pixel_2 --path "$ANDROID_AVD_HOME/hls_parent_qa.avd"
+          test -s "$ANDROID_AVD_HOME/hls_parent_qa.ini"
+          "$emulator" -list-avds | grep -Fx hls_parent_qa
           "$emulator" -avd hls_parent_qa -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -accel on -memory 2048 -cores 2 -camera-front none -camera-back none > emulator.log 2>&1 &
           emulator_pid=$!
           cleanup() {
