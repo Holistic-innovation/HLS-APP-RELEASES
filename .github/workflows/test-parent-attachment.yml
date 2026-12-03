@@ -1,0 +1,68 @@
+name: Test attached Parent APK
+on:
+  workflow_dispatch:
+  release:
+    types: [published, edited]
+permissions:
+  contents: read
+concurrency:
+  group: hls-parent-attached-apk-test
+  cancel-in-progress: false
+jobs:
+  test:
+    if: github.event_name == 'workflow_dispatch' || github.event.release.tag_name == 'parent-v.2.0.8'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      APK: HLS-parent-2.0.8.apk
+      SHA: 31bf28fe41f2344b066a482a1de4d7017d8b55977bb3711e23e3f7a59768e312
+      SIGNER: c41edecaabf2eb6d26ce16c1bdb1e92fc0934ac52ea3b3d5b8c12e9f0b9f5fc2
+      PACKAGE: com.holisticacademy.parv20
+    steps:
+      - name: Verify public release attachment and Android signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          release="$(gh api "repos/$GH_REPO/releases/467362033")"
+          jq -e '.draft == false and .tag_name == "parent-v.2.0.8"' <<< "$release" >/dev/null
+          jq -e --arg name "$APK" --arg hash "sha256:$SHA" '[.assets[] | select(.name == $name and .state == "uploaded" and .size == 6151563 and (.digest == $hash or .digest == null))] | length == 1' <<< "$release" >/dev/null
+          curl --fail --location --proto '=https' --proto-redir '=https' --max-time 120 --output "$APK" "https://github.com/$GH_REPO/releases/download/parent-v.2.0.8/$APK"
+          test "$(stat -c %s "$APK")" = 6151563
+          echo "$SHA  $APK" | sha256sum --check --strict
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$sdk"
+          tools="$sdk/build-tools/35.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then "$sdk/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'; fi
+          "$tools/apksigner" verify --verbose --print-certs "$APK" > parent-certs.txt
+          actual="$(sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p' parent-certs.txt | tr '[:upper:]' '[:lower:]' | sort -u)"
+          [[ "$actual" == "$SIGNER" ]]
+          "$tools/aapt" dump badging "$APK" > parent-badging.txt
+          grep -F "package: name='$PACKAGE' versionCode='200008' versionName='2.0.8'" parent-badging.txt
+          echo 'Public download bytes, SHA-256, package, version and signature verified.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Fresh installation test on isolated Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' 'system-images;android-33;google_apis;x86_64'
+          echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n hls_parent_qa -k 'system-images;android-33;google_apis;x86_64' --force
+          "$sdk/emulator/emulator" -avd hls_parent_qa -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          adb="$sdk/platform-tools/adb"
+          timeout 180 "$adb" wait-for-device
+          timeout 240 bash -c 'while [[ "$("$1" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" != 1 ]]; do sleep 5; done' _ "$adb"
+          "$adb" shell svc wifi disable
+          "$adb" shell svc data disable
+          "$adb" install "$APK" | tee install-result.txt
+          grep -Fx Success install-result.txt
+          "$adb" shell pm path "$PACKAGE" | grep '^package:'
+          "$adb" shell dumpsys package "$PACKAGE" | grep -E 'versionCode=200008([[:space:]]|$)'
+          echo 'Fresh Android 13 emulator installation passed. No physical device, upgrade, production login or synchronisation test performed.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'No App Centre activation or database changes performed.' >> "$GITHUB_STEP_SUMMARY"
