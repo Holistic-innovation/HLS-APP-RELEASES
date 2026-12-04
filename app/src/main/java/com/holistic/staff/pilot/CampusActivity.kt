@@ -69,9 +69,27 @@ class CampusActivity:FragmentActivity(){
  private var content:LinearLayout?=null
  private var feedback:TextView?=null
  private var locationToken:CancellationTokenSource?=null
+ private var latestReply=""
+ private var replyView:TextView?=null
+ private var permissionGeneration=-1
+ private fun rememberReply(message:String){
+  val time=android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date())
+  latestReply="$time · $message"
+  replyView?.text=latestReply
+  tell(message)
+ }
+ private fun schoolStatus(value:Any){
+  val status=obj(value).optString("status").trim()
+  if(status.isEmpty() || status=="null"){tell("The school returned no status. Check again.");return}
+  rememberReply(status.replace('_',' ').replaceFirstChar{it.uppercase()})
+ }
  private var pendingConfig:JSONObject?=null
  private val permissions=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){
-  tell("Location permission updated. Select presence check again.")
+  if(permissionGeneration==generation && token.isNotBlank()){
+   permissionGeneration=-1
+   if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED)beginPresence()
+   else tell("Precise location is required to check the campus boundary. Enable it in the phone’s app permissions and try again.")
+  }
  }
  private val lock=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){
   val c=pendingConfig;pendingConfig=null
@@ -147,7 +165,7 @@ class CampusActivity:FragmentActivity(){
   header.addView(txt("HOLISTIC LEARNING SYSTEM  /  STAFF",11f,Color.rgb(159,230,223),true));header.gap(6);header.addView(txt(title,26f,Color.WHITE,true));header.addView(txt(subtitle,13f,Color.rgb(211,229,240)));outer.addView(header)
   val scroll=ScrollView(this).apply{isFillViewport=true};val p=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(14),dp(14),dp(12))}
   scroll.addView(p);outer.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));content=p
-  feedback=txt("Internal Academy pilot · v0.4.0",13f,muted);feedback?.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE;outer.addView(feedback,1);feedback?.setPadding(dp(16),dp(6),dp(16),dp(6))
+  feedback=txt("Internal Academy pilot · v0.5.0",13f,muted);feedback?.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE;outer.addView(feedback,1);feedback?.setPadding(dp(16),dp(6),dp(16),dp(6))
   if(nav){val bar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;setBackgroundColor(Color.WHITE);setPadding(dp(3),dp(5),dp(3),dp(5))}
    for(t in listOf("Home","Campus","Safety","More")){bar.addView(Button(this).apply{text=t;isAllCaps=false;textSize=12f;setTextColor(if(t==page)teal else ink);background=shape(if(t==page)Color.rgb(220,241,239)else Color.WHITE,12);backgroundTintList=null;setOnClickListener{page=t;dashboard()}},LinearLayout.LayoutParams(0,dp(52),1f))}
    outer.addView(bar)}
@@ -193,13 +211,14 @@ class CampusActivity:FragmentActivity(){
  }
  private fun loadHome(){launch("Loading authorised dashboard",{rpc("home")}){home=obj(it);dashboard()}}
  private fun signOut(){
-  generation++;busy=false;locationToken?.cancel();pendingConfig=null
+  generation++;latestReply="";replyView=null;permissionGeneration=-1;busy=false;locationToken?.cancel();pendingConfig=null
   val old=token;token="";proof="";deviceId="";schoolId="";accountId="";home=JSONObject();loginPage()
   if(old.isNotBlank())worker.execute{runCatching{post("/auth/v1/logout?scope=local",JSONObject(),old)}}
  }
  private fun confirm(title:String,message:String,fn:()->Unit){AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("Cancel",null).setPositiveButton("Confirm"){_,_->fn()}.show()}
  private fun dashboard(){
   if(token.isBlank()){loginPage();return}
+  replyView=null
   val manager=home.optBoolean("manager");val admin=home.optBoolean("administrator");val roles=home.optJSONArray("roles")?:JSONArray()
   val teacher=(0 until roles.length()).any{roles.optString(it)=="teacher"}
   val p=scaffold(page,if(manager)"Management workspace" else "Teacher workspace",true)
@@ -211,8 +230,13 @@ class CampusActivity:FragmentActivity(){
     if(teacher){
      val today=panel(p)
      today.addView(txt("My attendance",20f,ink,true))
+     today.gap(8)
+     today.addView(txt("Last school response this session",13f,muted))
+     replyView=txt(latestReply.ifEmpty{"Check your status to retrieve the school record."},16f,ink,true)
+     today.addView(replyView)
+     today.gap(10)
      if(active)button(today,"Confirm campus presence",true){beginPresence()}
-     button(today,"View my current status"){launch("Checking school record",{rpc("my_status")}){tell(obj(it).optString("status").replace('_',' '))}}
+     button(today,"View my current status"){launch("Checking school record",{rpc("my_status")}){schoolStatus(it)}}
      button(today,"View my schedule"){launch("Loading schedule",{rpc("my_schedule")}){renderSchedule(today,obj(it))}}
     }
     if(manager){
@@ -226,7 +250,7 @@ class CampusActivity:FragmentActivity(){
    }
    "Campus"->{val c=panel(p);c.addView(txt("Campus presence",20f,ink,true));c.addView(txt("Only approved school boundaries and current working shifts. No movement trail.",14f,muted));c.gap(10)
     if(manager)button(c,"Refresh management board",true){launch("Loading campus board",{rpc("board")}){renderBoard(c,obj(it))}}
-    if(teacher){button(c,"Check my current presence",true){launch("Checking status",{rpc("my_status")}){tell(obj(it).optString("status").replace('_',' '))}};button(c,"Confirm presence on campus"){beginPresence()};button(c,"Pause my presence"){launch("Pausing",{rpc("pause_presence")}){tell("Presence paused.")}};button(c,"My schedule"){launch("Loading schedule",{rpc("my_schedule")}){renderSchedule(c,obj(it))}}}
+    if(teacher){button(c,"Check my current presence",true){launch("Checking status",{rpc("my_status")}){schoolStatus(it)}};button(c,"Confirm presence on campus"){beginPresence()};button(c,"Pause my presence"){launch("Pausing",{rpc("pause_presence")}){rememberReply("Presence paused.")}};button(c,"My schedule"){launch("Loading schedule",{rpc("my_schedule")}){renderSchedule(c,obj(it))}}}
     if(!home.optBoolean("tracking_enabled"))c.addView(txt("School tracking is disabled. The administrator must approve campus settings separately.",14f,muted))
    }
    "Safety"->{val c=panel(p);c.addView(txt("Staff assistance",20f,ink,true));c.addView(txt("For immediate danger, contact local emergency services and school management directly. This in-app request is not emergency dispatch and may not be seen immediately.",14f,muted));c.gap(10)
@@ -244,15 +268,40 @@ class CampusActivity:FragmentActivity(){
   val b=resultPanel(parent);tell("Campus board retrieved.")
   if(!r.optBoolean("enabled")){b.addView(txt("Campus live monitoring disabled.",16f,muted,true));return}
   if(!r.optBoolean("within_hours")){b.addView(txt("Outside authorised work hours.",16f,muted));return}
-  val arr=r.optJSONArray("staff")?:JSONArray();b.addView(txt("Scheduled staff · "+arr.length(),18f,ink,true))
-  for(i in 0 until arr.length()){val x=arr.optJSONObject(i)?:continue;b.addView(txt(x.optString("display_name"),16f,ink,true));b.addView(txt(if(x.optString("presence")=="campus_signal_confirmed")"Campus signal confirmed" else "Presence not currently verified",14f,muted));if(!x.isNull("scheduled_subject"))b.addView(txt("Scheduled: "+x.optString("scheduled_subject")+" · "+x.optString("lesson_state"),14f,muted));b.gap(10)}
+  val roster=r.optJSONArray("staff")?:JSONArray()
+  val staff=(0 until roster.length()).mapNotNull{roster.optJSONObject(it)}
+  val confirmed=staff.count{it.optString("presence")=="campus_signal_confirmed"}
+  b.addView(txt("Scheduled staff · "+staff.size,18f,ink,true))
+  b.addView(txt("$confirmed confirmed · "+(staff.size-confirmed)+" awaiting verification",14f,muted))
+  if(staff.isEmpty())return
+  val filter=android.widget.CheckBox(this).apply{text="Show only staff awaiting verification"}
+  b.addView(filter)
+  val list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+  b.addView(list)
+  fun display(){
+   list.removeAllViews()
+   for(person in staff){
+    val verified=person.optString("presence")=="campus_signal_confirmed"
+    if(filter.isChecked && verified)continue
+    list.gap(12)
+    list.addView(txt(person.optString("display_name"),16f,ink,true))
+    list.addView(txt(if(verified)"Campus signal confirmed" else "Awaiting verification",14f,muted))
+    if(!person.isNull("scheduled_subject"))list.addView(txt(person.optString("scheduled_subject")+" · "+person.optString("lesson_state").replace('_',' '),14f,muted))
+   }
+   if(list.childCount==0)list.addView(txt("All scheduled staff have a confirmed campus signal.",14f,muted))
+  }
+  filter.setOnCheckedChangeListener{_,_->display()}
+  display()
  }
  private fun renderSchedule(parent:LinearLayout,r:JSONObject){val b=resultPanel(parent);tell("Schedule retrieved.");for(k in listOf("shifts","lessons")){b.addView(txt(k.replaceFirstChar{it.uppercase()},17f,ink,true));val ar=r.optJSONArray(k)?:JSONArray();if(ar.length()==0)b.addView(txt("None returned.",14f,muted));for(i in 0 until minOf(ar.length(),30)){val x=ar.optJSONObject(i)?:continue;b.addView(txt(x.optString("subject_label","Shift")+" · "+x.optString("starts_at",x.optString("scheduled_start"))+" – "+x.optString("ends_at",x.optString("scheduled_end")),13f,muted));b.gap(5)}}}
  private fun renderSafety(parent:LinearLayout,ar:JSONArray,manager:Boolean){val b=resultPanel(parent);tell("Assistance inbox retrieved.");if(ar.length()==0)b.addView(txt("No recent requests.",14f,muted));for(i in 0 until ar.length()){val x=ar.optJSONObject(i)?:continue;val state=x.optString("state");b.addView(txt(x.optString("display_name")+" · "+x.optString("category"),16f,ink,true));b.addView(txt(state+" · "+x.optString("created_at"),13f,muted));if(manager&&state in listOf("open","acknowledged")){val action=if(state=="open")"acknowledge_assistance"else"resolve_assistance";button(b,if(state=="open")"Acknowledge"else"Resolve"){confirm("Update request?","Record management response."){launch("Updating",{rpc(action,j("id" to x.getString("id")))}){tell("Request updated. Refresh the inbox.")}}}};b.gap(8)}}
  private fun renderRoster(parent:LinearLayout,ar:JSONArray){val b=resultPanel(parent);tell("Pilot roster retrieved.");for(i in 0 until ar.length()){val x=ar.optJSONObject(i)?:continue;b.addView(txt(x.optString("display_name"),16f,ink,true));if(x.optBoolean("pilot_approved"))b.addView(txt("Approved",14f,teal))else button(b,"Approve for pilot"){confirm("Grant 30-day pilot access?","Only existing eligible staff accounts can be approved."){launch("Checking eligibility",{rpc("approve_pilot_member",j("membership_id" to x.getString("membership_id"),"confirm" to true))}){tell("Access request processed. Refresh roster to verify.")}}};b.gap(8)}}
  private fun beginPresence(){
+  if(locationToken?.token?.isCancellationRequested==false || pendingConfig!=null){
+   tell("A presence check is already in progress.");return
+  }
   if(!home.optBoolean("live_enabled")){tell("Live presence is not enabled by your school.");return}
-  if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){permissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION));return}
+  if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){permissionGeneration=generation;permissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION));return}
   launch("Checking approved shift",{rpc("campus_config")}){v->
    val c=obj(v);if(!c.optBoolean("enabled")||!c.optBoolean("eligible")){tell("No eligible current shift or campus monitoring is disabled.");return@launch}
    confirm("Confirm campus presence","The app will obtain one fresh GPS reading. Only a reading inside the approved campus boundary is sent to the verification engine. No outside-campus coordinates are uploaded. Notice version: "+c.optString("notice_version")){
@@ -300,9 +349,9 @@ class CampusActivity:FragmentActivity(){
    ct.cancel();timeout.removeCallbacksAndMessages(null);if(g!=generation||!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))return@addOnSuccessListener
    if(l==null||!l.hasAccuracy()||l.accuracy<=0||l.accuracy>c.optDouble("max_accuracy_m",50.0)||l.isFromMockProvider||SystemClock.elapsedRealtimeNanos()-l.elapsedRealtimeNanos !in 0..30000000000L){tell("No usable fresh GPS fix. Presence not confirmed.");return@addOnSuccessListener}
    val dist=FloatArray(1);Location.distanceBetween(l.latitude,l.longitude,c.getDouble("latitude"),c.getDouble("longitude"),dist)
-   if(dist[0]+l.accuracy>c.getDouble("radius_m")){launch("Withholding outside or uncertain signal",{rpc("pause_presence")}){tell("Presence not currently verified. No outside location sent.")};return@addOnSuccessListener}
+   if(dist[0]+l.accuracy>c.getDouble("radius_m")){launch("Withholding outside or uncertain signal",{rpc("pause_presence")}){rememberReply("Presence paused. Campus location could not be verified.")};return@addOnSuccessListener}
    val captured=java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",java.util.Locale.US).apply{timeZone=java.util.TimeZone.getTimeZone("UTC")}.format(java.util.Date(l.time))
-   launch("Verifying campus presence",{rpc("publish_presence",j("notice_version" to c.getString("notice_version"),"monitoring_acknowledged" to true,"captured_at" to captured,"latitude" to l.latitude,"longitude" to l.longitude,"accuracy_m" to l.accuracy.toDouble(),"mock_location" to false))}){tell(obj(it).optString("status").replace('_',' '))}
+   launch("Verifying campus presence",{rpc("publish_presence",j("notice_version" to c.getString("notice_version"),"monitoring_acknowledged" to true,"captured_at" to captured,"latitude" to l.latitude,"longitude" to l.longitude,"accuracy_m" to l.accuracy.toDouble(),"mock_location" to false))}){schoolStatus(it)}
   }.addOnFailureListener{if(ct.token.isCancellationRequested)return@addOnFailureListener;ct.cancel();timeout.removeCallbacksAndMessages(null);if(g==generation)tell("Location unavailable.")}}catch(_:Exception){ct.cancel();timeout.removeCallbacksAndMessages(null);tell("Location unavailable.")}
  }
  override fun onStop(){locationToken?.cancel();super.onStop()}
