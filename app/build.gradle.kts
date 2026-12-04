@@ -3,6 +3,7 @@ android {
  namespace = "com.holistic.staff.pilot"
  compileSdk = 35
  defaultConfig { applicationId = "com.holistic.staff.pilot"; minSdk = 26; targetSdk = 29; versionCode = 6; versionName = "0.5.0-pilot" }
+ buildTypes { getByName("debug") { isDebuggable = false } }
  flavorDimensions += "host"
  productFlavors {
   create("teacher") { dimension="host"; applicationId="com.holisticacademy.teacherlb"; versionCode=172; versionName="1.7.2"; manifestPlaceholders["hostClass"]="hls.classroom.ViewActivity"; manifestPlaceholders["roleLabel"]="HLS Teacher" }
