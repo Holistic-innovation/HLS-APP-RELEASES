@@ -125,7 +125,7 @@ class MainActivity:FragmentActivity(){
   hero.addView(label("HOLISTIC  /  LEARNING SYSTEM",12f,Color.rgb(159,230,223),true))
   hero.space(10);hero.addView(label("Smart Staff",32f,Color.WHITE,true))
   hero.addView(label("Campus safety & teaching assurance",16f,Color.rgb(211,229,240)))
-  hero.space(14);hero.addView(label("HARDWARE LAB   ·   v0.2.0",12f,Color.rgb(159,230,223),true))
+  hero.space(14);hero.addView(label("HARDWARE LAB   ·   v0.3.0",12f,Color.rgb(159,230,223),true))
   val report=panel(body)
   report.addView(label("Test console",19f,ink,true));report.space(8)
   status=label("Select a hardware test below.",15f,muted);report.addView(status)

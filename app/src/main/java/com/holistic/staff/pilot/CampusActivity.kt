@@ -1,0 +1,264 @@
+package com.holistic.staff.pilot
+import android.Manifest
+import android.app.AlertDialog
+import android.app.KeyguardManager
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.location.Location
+import android.os.Bundle
+import android.os.SystemClock
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.text.InputType
+import android.util.Base64
+import android.view.View
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.*
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.fragment.app.FragmentActivity
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
+import org.json.JSONObject
+import org.json.JSONArray
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
+import java.security.KeyStore
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import java.util.UUID
+import java.util.concurrent.Executors
+
+class CampusActivity:FragmentActivity(){
+ private val navy=Color.rgb(14,35,58)
+ private val teal=Color.rgb(0,109,115)
+ private val muted=Color.rgb(76,97,116)
+ private val ink=Color.rgb(23,43,63)
+ private val bg=Color.rgb(241,246,249)
+ private val base="https://dwjufhcxaksseffgtsrq.supabase.co"
+ // Public client key only; never an administrator or service-role key.
+ private val anon="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR3anVmaGN4YWtzc2VmZmd0c3JxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODcyMjE0MTAsImV4cCI6MjEwMjc5NzQxMH0.YWtO8fI6s0kV_yUBC6aoIcI-KQeCMm0s1okUlJiPTPE"
+ private val appCode="HAI-STAFF-PILOT"
+ private val worker=Executors.newSingleThreadExecutor()
+ private var token=""
+ private var schoolId=""
+ private var schoolCode="HAIL"
+ private var loginId=""
+ private var accountId=""
+ private var deviceId=""
+ private var proof=""
+ private var generation=0
+ private var busy=false
+ private var home=JSONObject()
+ private var page="Home"
+ private var root:LinearLayout?=null
+ private var content:LinearLayout?=null
+ private var feedback:TextView?=null
+ private var locationToken:CancellationTokenSource?=null
+ private var pendingConfig:JSONObject?=null
+ private val permissions=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){
+  tell("Location permission updated. Select presence check again.")
+ }
+ private val lock=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){
+  val c=pendingConfig;pendingConfig=null
+  if(it.resultCode==Activity.RESULT_OK&&c!=null)freshPresence(c) else tell("Presence check cancelled.")
+ }
+ private fun dp(x:Int)=(x*resources.displayMetrics.density).toInt()
+ private fun shape(c:Int,r:Int=16)=GradientDrawable().apply{setColor(c);cornerRadius=dp(r).toFloat()}
+ private fun txt(s:String,size:Float=15f,c:Int=ink,b:Boolean=false)=TextView(this).apply{text=s;textSize=size;setTextColor(c);if(b)setTypeface(typeface,Typeface.BOLD);setLineSpacing(dp(2).toFloat(),1f)}
+ private fun LinearLayout.gap(h:Int){addView(View(this@CampusActivity),LinearLayout.LayoutParams(1,dp(h)))}
+ private fun panel(p:LinearLayout,c:Int=Color.WHITE):LinearLayout{
+  val x=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(16),dp(16),dp(16));background=shape(c)}
+  p.addView(x,LinearLayout.LayoutParams(-1,-2));p.gap(10);return x
+ }
+ private fun button(p:LinearLayout,s:String,primary:Boolean=false,fn:()->Unit){val b=Button(this).apply{text=s;isAllCaps=false;textSize=14f;setTextColor(if(primary)Color.WHITE else navy);background=shape(if(primary)teal else Color.rgb(228,239,243),12);backgroundTintList=null;stateListAnimator=null;minHeight=dp(48);setOnClickListener{fn()}};p.addView(b,LinearLayout.LayoutParams(-1,-2));p.gap(6)}
+ private fun field(p:LinearLayout,h:String,initial:String="",password:Boolean=false):EditText{
+  val e=EditText(this).apply{hint=h;setText(initial);textSize=16f;isSingleLine=true;inputType=if(password)InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_CLASS_TEXT;setPadding(dp(12),dp(10),dp(12),dp(10));background=shape(Color.rgb(237,244,247),12);if(password){setAutofillHints(View.AUTOFILL_HINT_PASSWORD);isSaveEnabled=false}}
+  p.addView(e,LinearLayout.LayoutParams(-1,-2));p.gap(8);return e
+ }
+ private fun j(vararg p:Pair<String,Any?>)=JSONObject().apply{p.forEach{put(it.first,it.second?:JSONObject.NULL)}}
+ private fun tell(s:String){feedback?.text=s}
+ private fun safe(s:String)=when(s){"activation_required"->"Activate your existing HLS account first in your official app.";"app_access_not_granted"->"Pilot access is not approved. Ask your school administrator.";"invalid_credentials"->"Invalid Login ID or password.";"account_temporarily_locked"->"Account temporarily locked.";"invalid_or_expired_device_approval_code"->"Invalid or expired device approval code.";"session_expired","invalid_session","PGRST301"->"Session expired. Sign in again.";"42501"->"Access denied or session expired. Check approval and sign in again.";else->"Request could not be completed. Check connectivity or contact your administrator."}
+ private class ApiError(val code:String):Exception()
+ private fun post(path:String,body:JSONObject,bearer:String=token):Any{
+  val c=(URL(base+path).openConnection() as HttpsURLConnection)
+  try{
+   c.requestMethod="POST";c.connectTimeout=12000;c.readTimeout=15000;c.instanceFollowRedirects=false;c.doOutput=true
+   c.setRequestProperty("apikey",anon);c.setRequestProperty("Authorization","Bearer "+bearer.ifEmpty{anon});c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Accept","application/json")
+   c.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
+   val status=c.responseCode;val stream=if(status in 200..299)c.inputStream else c.errorStream
+   val raw=stream?.bufferedReader()?.use{it.readText()}?:""
+   val value=runCatching{org.json.JSONTokener(raw).nextValue()}.getOrNull()
+   if(status !in 200..299){val x=value as? JSONObject;throw ApiError(x?.optString("error")?.takeIf{it.isNotBlank()}?:x?.optString("code")?:"http")}
+   return value?:JSONObject()
+  }finally{c.disconnect()}
+ }
+ private fun obj(x:Any)=x as? JSONObject?:throw ApiError("invalid_response")
+ private fun array(x:Any)=x as? JSONArray?:throw ApiError("invalid_response")
+ private fun rpc(action:String,data:JSONObject=JSONObject()):Any=post("/rest/v1/rpc/academy_staff_pilot_request",j("p_school" to schoolId,"p_device" to deviceId,"p_proof" to proof,"p_action" to action,"p_data" to data))
+ private fun launch(label:String,task:()->Any,success:(Any)->Unit){
+  if(busy){tell("Request already in progress.");return}
+  busy=true;val g=generation;tell(label+"…")
+  worker.execute{
+   val result=runCatching{task()}
+   runOnUiThread{
+    if(isDestroyed||g!=generation)return@runOnUiThread
+    busy=false
+    result.fold({v->runCatching{success(v)}.onFailure{tell("Unexpected server response. Try again.")}},{e->tell(if(e is ApiError)safe(e.code) else "Network or device operation unavailable. Try again.")})
+   }
+  }
+ }
+ private fun keystoreProof(account:String):String{
+  UUID.fromString(account)
+  val store=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
+  val alias="hls_pilot_device_v1"
+  val key=if(store.containsAlias(alias))store.getKey(alias,null) as SecretKey else KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore").apply{
+   init(KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+  }.generateKey()
+  val prefs=getSharedPreferences("pilot_secure_device",MODE_PRIVATE)
+  val saved=prefs.getString(account,null)
+  if(saved!=null){val parts=saved.split(".");val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,key,GCMParameterSpec(128,Base64.decode(parts[0],Base64.NO_WRAP)));c.updateAAD(account.toByteArray());return String(c.doFinal(Base64.decode(parts[1],Base64.NO_WRAP)),Charsets.UTF_8)}
+  val bytes=ByteArray(32);SecureRandom().nextBytes(bytes);val value=bytes.joinToString(""){String.format("%02x",it.toInt() and 255)}
+  val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key);c.updateAAD(account.toByteArray())
+  val enc=Base64.encodeToString(c.iv,Base64.NO_WRAP)+"."+Base64.encodeToString(c.doFinal(value.toByteArray()),Base64.NO_WRAP)
+  if(!prefs.edit().putString(account,enc).commit())throw ApiError("storage_error")
+  return value
+ }
+ override fun onCreate(b:Bundle?){super.onCreate(b);window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);loginPage()}
+ private fun scaffold(title:String,subtitle:String,nav:Boolean):LinearLayout{
+  val outer=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(bg)}
+  root=outer;setContentView(outer)
+  ViewCompat.setOnApplyWindowInsetsListener(outer){v,ins->val b=ins.getInsets(WindowInsetsCompat.Type.systemBars());v.setPadding(0,b.top,0,b.bottom);ins}
+  val header=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;background=shape(navy,0);setPadding(dp(20),dp(15),dp(20),dp(16))}
+  header.addView(txt("HOLISTIC LEARNING SYSTEM  /  STAFF",11f,Color.rgb(159,230,223),true));header.gap(6);header.addView(txt(title,26f,Color.WHITE,true));header.addView(txt(subtitle,13f,Color.rgb(211,229,240)));outer.addView(header)
+  val scroll=ScrollView(this).apply{isFillViewport=true};val p=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(14),dp(14),dp(12))}
+  scroll.addView(p);outer.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));content=p
+  feedback=txt("Internal Academy pilot · v0.3.0",13f,muted);p.addView(feedback);p.gap(10)
+  if(nav){val bar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;setBackgroundColor(Color.WHITE);setPadding(dp(3),dp(5),dp(3),dp(5))}
+   for(t in listOf("Home","Campus","Safety","More")){bar.addView(Button(this).apply{text=t;isAllCaps=false;textSize=12f;setTextColor(if(t==page)teal else ink);background=shape(if(t==page)Color.rgb(220,241,239)else Color.WHITE,12);backgroundTintList=null;setOnClickListener{page=t;dashboard()}},LinearLayout.LayoutParams(0,dp(52),1f))}
+   outer.addView(bar)}
+  return p
+ }
+ private fun loginPage(){
+  page="Home";val p=scaffold("Smart Staff","Campus safety & teaching assurance",false)
+  val box=panel(p);box.addView(txt("Welcome",21f,ink,true));box.gap(5);box.addView(txt("Sign in with your existing Academy Login ID. Only approved pilot accounts can enter.",14f,muted));box.gap(12)
+  val school=field(box,"School code","HAIL");val login=field(box,"Login ID");val pass=field(box,"Password",password=true)
+  button(box,"Secure sign in",true){
+   val sc=school.text.toString().trim().uppercase();val li=login.text.toString().trim().uppercase();val pw=pass.text.toString()
+   if(sc.isBlank()||li.isBlank()||pw.isBlank()){tell("Enter school code, Login ID and password.");return@button}
+   pass.text.clear()
+   launch("Signing in",{obj(post("/functions/v1/ecosystem-account-access",j("action" to "login","school_code" to sc,"app_code" to appCode,"login_id" to li,"password" to pw),""))}){v->
+    val r=obj(v);val identity=r.getJSONObject("identity");val sess=r.getJSONObject("session");val aid=identity.getString("account_id")
+    token=sess.getString("access_token");schoolId=identity.getJSONObject("school").getString("id");schoolCode=sc;loginId=li;accountId=aid
+    enrollPage()
+   }
+  }
+  val lab=panel(p);lab.addView(txt("Hardware laboratory",18f,ink,true));lab.addView(txt("Test biometric, QR and geofence hardware independently of school records.",14f,muted));button(lab,"Open hardware lab"){startActivity(Intent(this,MainActivity::class.java))}
+  p.addView(txt("Existing account activation and password reset remain in the official HLS applications.",13f,muted))
+ }
+ private fun enrollPage(){
+  val p=scaffold("Device approval","Protect your school account",false)
+  val box=panel(p);box.addView(txt("Register this installation",20f,ink,true));box.addView(txt("New devices may require the existing HLS eight-digit device approval code. The app does not store your password or session token on disk.",14f,muted));box.gap(12)
+  val otp=field(box,"Device approval code (if requested)")
+  button(box,"Verify device",true){
+   val code=otp.text.toString().trim();otp.text.clear()
+   launch("Verifying device",{
+    val dk=keystoreProof(accountId);val r=obj(post("/functions/v1/ecosystem-enroll-device",j("school_code" to schoolCode,"app_code" to appCode,"device_key" to dk,"platform" to "android","app_version" to "0.3.0-pilot","approval_code" to code)))
+    j("response" to r,"proof" to dk)
+   }){v->val r=obj(v);val enrolled=r.getJSONObject("response");proof=r.getString("proof");deviceId=enrolled.optString("device_id")
+    if(enrolled.optBoolean("device_approval_required",true)||enrolled.optString("trust_status")!="trusted"||enrolled.optString("install_status")!="active"){tell("Device approval required. Request a code below, then verify.");return@launch}
+    loadHome()
+   }
+  }
+  button(box,"Request device approval SMS"){
+   AlertDialog.Builder(this).setTitle("Request verification code?").setMessage("This uses the school's existing SMS verification service and may consume SMS credit.").setNegativeButton("Cancel",null).setPositiveButton("Request"){_,_->
+    launch("Requesting code",{post("/functions/v1/ecosystem-request-otp",j("school_code" to schoolCode,"login_id" to loginId,"app_code" to appCode,"account_id" to accountId,"purpose" to "device_approval"))}){tell("Code request accepted. Check your registered phone or contact the administrator if it does not arrive.")}
+   }.show()
+  }
+  button(box,"Sign out"){signOut()}
+ }
+ private fun loadHome(){launch("Loading authorised dashboard",{rpc("home")}){home=obj(it);dashboard()}}
+ private fun signOut(){
+  generation++;busy=false;locationToken?.cancel();pendingConfig=null
+  val old=token;token="";proof="";deviceId="";schoolId="";accountId="";home=JSONObject();loginPage()
+  if(old.isNotBlank())worker.execute{runCatching{post("/auth/v1/logout?scope=local",JSONObject(),old)}}
+ }
+ private fun confirm(title:String,message:String,fn:()->Unit){AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("Cancel",null).setPositiveButton("Confirm"){_,_->fn()}.show()}
+ private fun dashboard(){
+  if(token.isBlank()){loginPage();return}
+  val manager=home.optBoolean("manager");val admin=home.optBoolean("administrator");val roles=home.optJSONArray("roles")?:JSONArray()
+  val teacher=(0 until roles.length()).any{roles.optString(it)=="teacher"}
+  val p=scaffold(page,if(manager)"Management workspace" else "Teacher workspace",true)
+  when(page){
+   "Home"->{val b=panel(p,navy);b.addView(txt("Academy workspace",20f,Color.WHITE,true));b.addView(txt(if(home.optBoolean("live_enabled"))"Campus presence enabled" else "Campus monitoring not enabled",15f,Color.rgb(159,230,223),true));b.addView(txt("Existing account & approved device required",13f,Color.WHITE));p.gap(2)
+    val inbox=panel(p);inbox.addView(txt("Notifications",20f,ink,true));val rows=home.optJSONArray("inbox")?:JSONArray();if(rows.length()==0)inbox.addView(txt("No notifications returned.",14f,muted))
+    for(i in 0 until minOf(rows.length(),8)){val n=rows.optJSONObject(i)?:continue;inbox.addView(txt(n.optString("title"),15f,ink,true));inbox.addView(txt(n.optString("body"),14f,muted));inbox.gap(8)}
+    button(inbox,"Refresh dashboard",true){loadHome()}
+   }
+   "Campus"->{val c=panel(p);c.addView(txt("Campus presence",20f,ink,true));c.addView(txt("Only approved school boundaries and current working shifts. No movement trail.",14f,muted));c.gap(10)
+    if(manager)button(c,"Refresh management board",true){launch("Loading campus board",{rpc("board")}){renderBoard(c,obj(it))}}
+    if(teacher){button(c,"Check my current presence",true){launch("Checking status",{rpc("my_status")}){tell(obj(it).optString("status").replace('_',' '))}};button(c,"Confirm presence on campus"){beginPresence()};button(c,"Pause my presence"){launch("Pausing",{rpc("pause_presence")}){tell("Presence paused.")}};button(c,"My schedule"){launch("Loading schedule",{rpc("my_schedule")}){renderSchedule(c,obj(it))}}}
+    if(!home.optBoolean("tracking_enabled"))c.addView(txt("School tracking is disabled. The administrator must approve campus settings separately.",14f,muted))
+   }
+   "Safety"->{val c=panel(p);c.addView(txt("Staff assistance",20f,ink,true));c.addView(txt("For immediate danger, contact local emergency services and school management directly. This in-app request is not emergency dispatch and may not be seen immediately.",14f,muted));c.gap(10)
+    button(c,"Request school assistance",true){val options=arrayOf("Medical","Security","Other");AlertDialog.Builder(this).setTitle("Type of assistance").setItems(options){_,i->confirm("Send request?","Notify authorised school management. No GPS coordinates are included."){launch("Submitting assistance",{rpc("request_assistance",j("id" to UUID.randomUUID().toString(),"category" to options[i].lowercase(),"confirm" to true))}){tell("Request recorded: "+obj(it).optString("state")+". Contact management directly if urgent.")}}}.setNegativeButton("Cancel",null).show()}
+    button(c,"Refresh assistance inbox"){launch("Loading requests",{rpc("assistance_inbox")}){renderSafety(c,array(it),manager)}}
+   }
+   else->{val c=panel(p);c.addView(txt("Account & device",20f,ink,true));if(admin)button(c,"Manage approved pilot members",true){launch("Loading staff roster",{rpc("pilot_roster")}){renderRoster(c,array(it))}};button(c,"Hardware diagnostics"){startActivity(Intent(this,MainActivity::class.java))};button(c,"Sign out"){signOut()};c.addView(txt("Pilot data stays in memory. Only an encrypted device proof is retained on this phone.",14f,muted))}
+  }
+ }
+ private fun resultPanel(parent:LinearLayout):LinearLayout{
+  val tag="result_panel";val old=parent.findViewWithTag<View>(tag);if(old!=null)parent.removeView(old)
+  val b=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;tag=tag;setPadding(0,dp(12),0,0)};parent.addView(b);return b
+ }
+ private fun renderBoard(parent:LinearLayout,r:JSONObject){
+  val b=resultPanel(parent);tell("Campus board retrieved.")
+  if(!r.optBoolean("enabled")){b.addView(txt("Campus live monitoring disabled.",16f,muted,true));return}
+  if(!r.optBoolean("within_hours")){b.addView(txt("Outside authorised work hours.",16f,muted));return}
+  val arr=r.optJSONArray("staff")?:JSONArray();b.addView(txt("Scheduled staff · "+arr.length(),18f,ink,true))
+  for(i in 0 until arr.length()){val x=arr.optJSONObject(i)?:continue;b.addView(txt(x.optString("display_name"),16f,ink,true));b.addView(txt(if(x.optString("presence")=="campus_signal_confirmed")"Campus signal confirmed" else "Presence not currently verified",14f,muted));if(!x.isNull("scheduled_subject"))b.addView(txt("Scheduled: "+x.optString("scheduled_subject")+" · "+x.optString("lesson_state"),14f,muted));b.gap(10)}
+ }
+ private fun renderSchedule(parent:LinearLayout,r:JSONObject){val b=resultPanel(parent);tell("Schedule retrieved.");for(k in listOf("shifts","lessons")){b.addView(txt(k.replaceFirstChar{it.uppercase()},17f,ink,true));val ar=r.optJSONArray(k)?:JSONArray();if(ar.length()==0)b.addView(txt("None returned.",14f,muted));for(i in 0 until minOf(ar.length(),30)){val x=ar.optJSONObject(i)?:continue;b.addView(txt(x.optString("subject_label","Shift")+" · "+x.optString("starts_at",x.optString("scheduled_start"))+" – "+x.optString("ends_at",x.optString("scheduled_end")),13f,muted));b.gap(5)}}}
+ private fun renderSafety(parent:LinearLayout,ar:JSONArray,manager:Boolean){val b=resultPanel(parent);tell("Assistance inbox retrieved.");if(ar.length()==0)b.addView(txt("No recent requests.",14f,muted));for(i in 0 until ar.length()){val x=ar.optJSONObject(i)?:continue;val state=x.optString("state");b.addView(txt(x.optString("display_name")+" · "+x.optString("category"),16f,ink,true));b.addView(txt(state+" · "+x.optString("created_at"),13f,muted));if(manager&&state in listOf("open","acknowledged")){val action=if(state=="open")"acknowledge_assistance"else"resolve_assistance";button(b,if(state=="open")"Acknowledge"else"Resolve"){confirm("Update request?","Record management response."){launch("Updating",{rpc(action,j("id" to x.getString("id")))}){tell("Request updated. Refresh the inbox.")}}}};b.gap(8)}}
+ private fun renderRoster(parent:LinearLayout,ar:JSONArray){val b=resultPanel(parent);tell("Pilot roster retrieved.");for(i in 0 until ar.length()){val x=ar.optJSONObject(i)?:continue;b.addView(txt(x.optString("display_name"),16f,ink,true));if(x.optBoolean("pilot_approved"))b.addView(txt("Approved",14f,teal))else button(b,"Approve for pilot"){confirm("Grant 30-day pilot access?","Only existing eligible staff accounts can be approved."){launch("Checking eligibility",{rpc("approve_pilot_member",j("membership_id" to x.getString("membership_id"),"confirm" to true))}){tell("Access request processed. Refresh roster to verify.")}}};b.gap(8)}}
+ private fun beginPresence(){
+  if(!home.optBoolean("live_enabled")){tell("Live presence is not enabled by your school.");return}
+  if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){permissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION));return}
+  launch("Checking approved shift",{rpc("campus_config")}){v->
+   val c=obj(v);if(!c.optBoolean("enabled")||!c.optBoolean("eligible")){tell("No eligible current shift or campus monitoring is disabled.");return@launch}
+   confirm("Confirm campus presence","The app will obtain one fresh GPS reading. Only a reading inside the approved campus boundary is sent to the verification engine. No outside-campus coordinates are uploaded. Notice version: "+c.optString("notice_version")){
+    val km=getSystemService(KeyguardManager::class.java);@Suppress("DEPRECATION") val i=km?.createConfirmDeviceCredentialIntent("HLS campus verification","Confirm your device screen lock")
+    if(i==null){tell("Secure screen lock unavailable. Ask management for manual verification.");return@confirm}
+    pendingConfig=c;lock.launch(i)
+   }
+  }
+ }
+ @android.annotation.SuppressLint("MissingPermission")
+ private fun freshPresence(c:JSONObject){
+  if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){tell("Location permission unavailable.");return}
+  locationToken?.cancel();val ct=CancellationTokenSource();locationToken=ct;val g=generation;tell("Checking fresh on-campus location…")
+  val timeout=android.os.Handler(android.os.Looper.getMainLooper());timeout.postDelayed({if(!ct.token.isCancellationRequested){ct.cancel();if(g==generation)tell("GPS request timed out.")}},20000)
+  try{LocationServices.getFusedLocationProviderClient(this).getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY,ct.token).addOnSuccessListener{l->
+   ct.cancel();timeout.removeCallbacksAndMessages(null);if(g!=generation||!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))return@addOnSuccessListener
+   if(l==null||!l.hasAccuracy()||l.accuracy<=0||l.accuracy>c.optDouble("max_accuracy_m",50.0)||l.isFromMockProvider||SystemClock.elapsedRealtimeNanos()-l.elapsedRealtimeNanos !in 0..30000000000L){tell("No usable fresh GPS fix. Presence not confirmed.");return@addOnSuccessListener}
+   val dist=FloatArray(1);Location.distanceBetween(l.latitude,l.longitude,c.getDouble("latitude"),c.getDouble("longitude"),dist)
+   if(dist[0]+l.accuracy>c.getDouble("radius_m")){launch("Withholding outside or uncertain signal",{rpc("pause_presence")}){tell("Presence not currently verified. No outside location sent.")};return@addOnSuccessListener}
+   val captured=java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",java.util.Locale.US).apply{timeZone=java.util.TimeZone.getTimeZone("UTC")}.format(java.util.Date(l.time))
+   launch("Verifying campus presence",{rpc("publish_presence",j("notice_version" to c.getString("notice_version"),"monitoring_acknowledged" to true,"captured_at" to captured,"latitude" to l.latitude,"longitude" to l.longitude,"accuracy_m" to l.accuracy.toDouble(),"mock_location" to false))}){tell(obj(it).optString("status").replace('_',' '))}
+  }.addOnFailureListener{ct.cancel();timeout.removeCallbacksAndMessages(null);if(g==generation)tell("Location unavailable.")}}catch(_:Exception){ct.cancel();timeout.removeCallbacksAndMessages(null);tell("Location unavailable.")}
+ }
+ override fun onStop(){locationToken?.cancel();super.onStop()}
+ override fun onDestroy(){generation++;locationToken?.cancel();worker.shutdownNow();token="";proof="";super.onDestroy()}
+}
