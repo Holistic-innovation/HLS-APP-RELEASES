@@ -221,7 +221,7 @@ class CampusActivity:FragmentActivity(){
  }
  private fun resultPanel(parent:LinearLayout):LinearLayout{
   val tag="result_panel";val old=parent.findViewWithTag<View>(tag);if(old!=null)parent.removeView(old)
-  val b=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;tag=tag;setPadding(0,dp(12),0,0)};parent.addView(b);return b
+  val b=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;this.tag=tag;setPadding(0,dp(12),0,0)};parent.addView(b);return b
  }
  private fun renderBoard(parent:LinearLayout,r:JSONObject){
   val b=resultPanel(parent);tell("Campus board retrieved.")
