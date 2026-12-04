@@ -174,13 +174,14 @@ class CampusActivity:FragmentActivity(){
  private fun loginPage(){
   page="Home";val p=scaffold("Smart Staff","Campus safety & teaching assurance",false)
   val box=panel(p);box.addView(txt("Welcome",21f,ink,true));box.gap(5);box.addView(txt("Sign in with your existing Academy Login ID. Only approved pilot accounts can enter.",14f,muted));box.gap(12)
-  val school=field(box,"School code","HAIL");val login=field(box,"Login ID");val pass=field(box,"Password",password=true)
+  val school=field(box,"School code","HAIL");val login=field(box,"Login ID",intent.getStringExtra("login_id").orEmpty()).apply{isEnabled=false};val pass=field(box,"Password",password=true)
   button(box,"Secure sign in",true){
    val sc=school.text.toString().trim().uppercase();val li=login.text.toString().trim().uppercase();val pw=pass.text.toString()
    if(sc.isBlank()||li.isBlank()||pw.isBlank()){tell("Enter school code, Login ID and password.");return@button}
    pass.text.clear()
    launch("Signing in",{obj(post("/functions/v1/ecosystem-account-access",j("action" to "login","school_code" to sc,"app_code" to appCode,"login_id" to li,"password" to pw),""))}){v->
     val r=obj(v);val identity=r.getJSONObject("identity");val sess=r.getJSONObject("session");val aid=identity.getString("account_id")
+    if(aid!=intent.getStringExtra("account_id") || identity.getJSONObject("school").getString("id")!=intent.getStringExtra("school_id")){tell("Sign in with the same school account as your role app.");return@launch}
     token=sess.getString("access_token");schoolId=identity.getJSONObject("school").getString("id");schoolCode=sc;loginId=li;accountId=aid
     enrollPage()
    }
@@ -195,7 +196,7 @@ class CampusActivity:FragmentActivity(){
   button(box,"Verify device",true){
    val code=otp.text.toString().trim();otp.text.clear()
    launch("Verifying device",{
-    val dk=keystoreProof(accountId);val r=obj(post("/functions/v1/ecosystem-enroll-device",j("school_code" to schoolCode,"app_code" to appCode,"device_key" to dk,"platform" to "android","app_version" to "0.3.1-pilot","approval_code" to code)))
+    val dk=keystoreProof(accountId);val r=obj(post("/functions/v1/ecosystem-enroll-device",j("school_code" to schoolCode,"app_code" to appCode,"device_key" to dk,"platform" to "android","app_version" to "0.5.0-embedded","approval_code" to code)))
     j("response" to r,"proof" to dk)
    }){v->val r=obj(v);val enrolled=r.getJSONObject("response");proof=r.getString("proof");deviceId=enrolled.optString("device_id")
     if(enrolled.optBoolean("device_approval_required",true)||enrolled.optString("trust_status")!="trusted"||enrolled.optString("install_status")!="active"){tell("Device approval required. Request a code below, then verify.");return@launch}

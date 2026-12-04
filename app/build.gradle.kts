@@ -2,7 +2,13 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
  namespace = "com.holistic.staff.pilot"
  compileSdk = 35
- defaultConfig { applicationId = "com.holistic.staff.pilot"; minSdk = 23; targetSdk = 35; versionCode = 6; versionName = "0.5.0-pilot" }
+ defaultConfig { applicationId = "com.holistic.staff.pilot"; minSdk = 26; targetSdk = 29; versionCode = 6; versionName = "0.5.0-pilot" }
+ flavorDimensions += "host"
+ productFlavors {
+  create("teacher") { dimension="host"; applicationId="com.holisticacademy.teacherlb"; versionCode=172; versionName="1.7.2"; manifestPlaceholders["hostClass"]="hls.classroom.ViewActivity"; manifestPlaceholders["roleLabel"]="HLS Teacher" }
+  create("administrator") { dimension="host"; applicationId="com.holisticacademy.adminap11"; versionCode=133; versionName="1.3.3"; manifestPlaceholders["hostClass"]="hls.classroom.HardActivity"; manifestPlaceholders["roleLabel"]="HLS Administrator" }
+  create("principal") { dimension="host"; applicationId="com.holisticacademy.principal.live"; versionCode=115; versionName="1.1.5"; manifestPlaceholders["hostClass"]="hls.classroom.SaveActivity"; manifestPlaceholders["roleLabel"]="HLS Principal" }
+ }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }
 }
