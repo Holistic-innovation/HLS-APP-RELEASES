@@ -125,14 +125,14 @@ class MainActivity:FragmentActivity(){
   hero.addView(label("HOLISTIC  /  LEARNING SYSTEM",12f,Color.rgb(159,230,223),true))
   hero.space(10);hero.addView(label("Smart Staff",32f,Color.WHITE,true))
   hero.addView(label("Campus safety & teaching assurance",16f,Color.rgb(211,229,240)))
-  hero.space(14);hero.addView(label("HARDWARE LAB   ·   v0.3.0",12f,Color.rgb(159,230,223),true))
+  hero.space(14);hero.addView(label("HARDWARE LAB   ·   v0.3.1",12f,Color.rgb(159,230,223),true))
   val report=panel(body)
   report.addView(label("Test console",19f,ink,true));report.space(8)
   status=label("Select a hardware test below.",15f,muted);report.addView(status)
   val identity=panel(body)
   identity.addView(label("01   Identity & access",20f,ink,true));identity.space(6)
-  identity.addView(label("Choose native biometrics or the phone's secure screen lock.",14f,muted));identity.space(12)
-  action(identity,"Verify with biometrics",true){biometric()}
+  identity.addView(label("Smart verification selects a supported strong biometric or your secure device screen lock.",14f,muted));identity.space(12)
+  action(identity,"Verify identity",true){biometric()}
   action(identity,"Use device PIN / pattern / password"){screenLock()}
   action(identity,"Manage device security"){startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))}
   val qrPanel=panel(body)
@@ -161,16 +161,22 @@ class MainActivity:FragmentActivity(){
  private fun appSettings(){startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+packageName)))}
  private fun biometric(){
   val flags=BiometricManager.Authenticators.BIOMETRIC_STRONG
-  val code=biometricCode()
-  if(code!=BiometricManager.BIOMETRIC_SUCCESS){
-   message(when(code){BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED->"No strong biometric enrolled. Set up a fingerprint or use screen lock.";BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE->"No compatible biometric hardware. Use secure screen lock.";BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE->"Biometric hardware temporarily unavailable. Use screen lock.";else->"Strong biometric unavailable on this phone. Use screen lock or manual verification."});return
+  if(biometricCode()!=BiometricManager.BIOMETRIC_SUCCESS){
+   if(secureLock()){message("Using your secure device screen lock.");screenLock()}
+   else message("Set a secure phone PIN, pattern or password in Device security before verifying.")
+   return
   }
   val prompt=BiometricPrompt(this,ContextCompat.getMainExecutor(this),object:BiometricPrompt.AuthenticationCallback(){
    override fun onAuthenticationSucceeded(result:BiometricPrompt.AuthenticationResult){message("Strong device biometric accepted. No biometric data is stored.")}
-   override fun onAuthenticationError(code:Int,err:CharSequence){message("Biometric test not completed: "+err)}
-   override fun onAuthenticationFailed(){message("Biometric not recognised.")}
+   override fun onAuthenticationError(code:Int,err:CharSequence){
+    if(code in listOf(BiometricPrompt.ERROR_NEGATIVE_BUTTON,BiometricPrompt.ERROR_HW_UNAVAILABLE,BiometricPrompt.ERROR_HW_NOT_PRESENT,BiometricPrompt.ERROR_NO_BIOMETRICS,BiometricPrompt.ERROR_LOCKOUT,BiometricPrompt.ERROR_LOCKOUT_PERMANENT)&&secureLock()){
+     message("Using your secure device screen lock.");screenLock()
+    }else message("Verification not completed. Try again or use device security.")
+   }
+   override fun onAuthenticationFailed(){message("Biometric not recognised. Try again or choose screen lock.")}
   })
-  prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("Verify your identity").setSubtitle("HLS local hardware test").setAllowedAuthenticators(flags).setNegativeButtonText("Cancel").build())
+  try{prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("Verify your identity").setSubtitle("HLS local hardware test").setAllowedAuthenticators(flags).setNegativeButtonText(if(secureLock())"Use screen lock" else "Cancel").build())}
+  catch(_:Exception){if(secureLock())screenLock()else message("Set a secure screen lock before verifying.")}
  }
  @Suppress("DEPRECATION")
  private fun screenLock(){

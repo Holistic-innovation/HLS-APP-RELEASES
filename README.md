@@ -5,3 +5,6 @@ v0.2: polished hardware console; explicit secure screen-lock fallback; portrait 
 
 
 v0.3: private authenticated Academy pilot. New app code HAI-STAFF-PILOT, managed HLS Login ID, official device enrollment and explicit SMS request, encrypted per-account device proof, memory-only access token, role-gated dashboard, manual on-campus fresh presence check, safety inbox and limited pilot access administration. Campus live activation is separate. No persistent offline employee data or production background signal uploader yet. Do not publish through App Centre. Debug signing may require uninstall of earlier pilot only.
+
+
+v0.3.1: automatic strong-biometric selection with secure device PIN/pattern/password fallback in both hardware lab and campus confirmation; cancellation does not authenticate. No claim of added hardware or identity proof. Local device authentication remains separate from HLS sign-in and server verification.

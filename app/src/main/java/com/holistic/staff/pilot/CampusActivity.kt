@@ -25,6 +25,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
@@ -145,7 +147,7 @@ class CampusActivity:FragmentActivity(){
   header.addView(txt("HOLISTIC LEARNING SYSTEM  /  STAFF",11f,Color.rgb(159,230,223),true));header.gap(6);header.addView(txt(title,26f,Color.WHITE,true));header.addView(txt(subtitle,13f,Color.rgb(211,229,240)));outer.addView(header)
   val scroll=ScrollView(this).apply{isFillViewport=true};val p=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(14),dp(14),dp(12))}
   scroll.addView(p);outer.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));content=p
-  feedback=txt("Internal Academy pilot · v0.3.0",13f,muted);p.addView(feedback);p.gap(10)
+  feedback=txt("Internal Academy pilot · v0.3.1",13f,muted);p.addView(feedback);p.gap(10)
   if(nav){val bar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;setBackgroundColor(Color.WHITE);setPadding(dp(3),dp(5),dp(3),dp(5))}
    for(t in listOf("Home","Campus","Safety","More")){bar.addView(Button(this).apply{text=t;isAllCaps=false;textSize=12f;setTextColor(if(t==page)teal else ink);background=shape(if(t==page)Color.rgb(220,241,239)else Color.WHITE,12);backgroundTintList=null;setOnClickListener{page=t;dashboard()}},LinearLayout.LayoutParams(0,dp(52),1f))}
    outer.addView(bar)}
@@ -175,7 +177,7 @@ class CampusActivity:FragmentActivity(){
   button(box,"Verify device",true){
    val code=otp.text.toString().trim();otp.text.clear()
    launch("Verifying device",{
-    val dk=keystoreProof(accountId);val r=obj(post("/functions/v1/ecosystem-enroll-device",j("school_code" to schoolCode,"app_code" to appCode,"device_key" to dk,"platform" to "android","app_version" to "0.3.0-pilot","approval_code" to code)))
+    val dk=keystoreProof(accountId);val r=obj(post("/functions/v1/ecosystem-enroll-device",j("school_code" to schoolCode,"app_code" to appCode,"device_key" to dk,"platform" to "android","app_version" to "0.3.1-pilot","approval_code" to code)))
     j("response" to r,"proof" to dk)
    }){v->val r=obj(v);val enrolled=r.getJSONObject("response");proof=r.getString("proof");deviceId=enrolled.optString("device_id")
     if(enrolled.optBoolean("device_approval_required",true)||enrolled.optString("trust_status")!="trusted"||enrolled.optString("install_status")!="active"){tell("Device approval required. Request a code below, then verify.");return@launch}
@@ -239,11 +241,39 @@ class CampusActivity:FragmentActivity(){
   launch("Checking approved shift",{rpc("campus_config")}){v->
    val c=obj(v);if(!c.optBoolean("enabled")||!c.optBoolean("eligible")){tell("No eligible current shift or campus monitoring is disabled.");return@launch}
    confirm("Confirm campus presence","The app will obtain one fresh GPS reading. Only a reading inside the approved campus boundary is sent to the verification engine. No outside-campus coordinates are uploaded. Notice version: "+c.optString("notice_version")){
-    val km=getSystemService(KeyguardManager::class.java);@Suppress("DEPRECATION") val i=km?.createConfirmDeviceCredentialIntent("HLS campus verification","Confirm your device screen lock")
-    if(i==null){tell("Secure screen lock unavailable. Ask management for manual verification.");return@confirm}
-    pendingConfig=c;lock.launch(i)
+    verifyCampusIdentity(c)
    }
   }
+ }
+ private fun verifyCampusIdentity(c:JSONObject){
+  if(token.isBlank()||pendingConfig!=null)return
+  val g=generation
+  pendingConfig=c
+  val flags=BiometricManager.Authenticators.BIOMETRIC_STRONG
+  if(BiometricManager.from(this).canAuthenticate(flags)!=BiometricManager.BIOMETRIC_SUCCESS){campusScreenLock();return}
+  val secure=getSystemService(KeyguardManager::class.java)?.isDeviceSecure==true
+  val prompt=BiometricPrompt(this,ContextCompat.getMainExecutor(this),object:BiometricPrompt.AuthenticationCallback(){
+   override fun onAuthenticationSucceeded(result:BiometricPrompt.AuthenticationResult){
+    if(g!=generation||isDestroyed||token.isBlank())return
+    val approved=pendingConfig;pendingConfig=null
+    if(approved!=null)freshPresence(approved)
+   }
+   override fun onAuthenticationError(code:Int,err:CharSequence){
+    if(g!=generation||isDestroyed||token.isBlank())return
+    if(code in listOf(BiometricPrompt.ERROR_NEGATIVE_BUTTON,BiometricPrompt.ERROR_HW_UNAVAILABLE,BiometricPrompt.ERROR_HW_NOT_PRESENT,BiometricPrompt.ERROR_NO_BIOMETRICS,BiometricPrompt.ERROR_LOCKOUT,BiometricPrompt.ERROR_LOCKOUT_PERMANENT)&&secure){campusScreenLock()}
+    else{pendingConfig=null;tell("Identity verification not completed.")}
+   }
+   override fun onAuthenticationFailed(){tell("Biometric not recognised. Try again or choose screen lock.")}
+  })
+  try{prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("Verify your identity").setSubtitle("Confirm campus presence").setAllowedAuthenticators(flags).setNegativeButtonText(if(secure)"Use screen lock" else "Cancel").build())}
+  catch(_:Exception){campusScreenLock()}
+ }
+ @Suppress("DEPRECATION")
+ private fun campusScreenLock(){
+  val km=getSystemService(KeyguardManager::class.java)
+  val i=km?.createConfirmDeviceCredentialIntent("HLS campus verification","Confirm your device screen lock")
+  if(i==null){pendingConfig=null;tell("Set a secure device screen lock or request manual verification.");return}
+  lock.launch(i)
  }
  @android.annotation.SuppressLint("MissingPermission")
  private fun freshPresence(c:JSONObject){
