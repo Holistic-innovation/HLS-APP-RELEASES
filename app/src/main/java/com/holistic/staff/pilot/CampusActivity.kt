@@ -147,7 +147,7 @@ class CampusActivity:FragmentActivity(){
   header.addView(txt("HOLISTIC LEARNING SYSTEM  /  STAFF",11f,Color.rgb(159,230,223),true));header.gap(6);header.addView(txt(title,26f,Color.WHITE,true));header.addView(txt(subtitle,13f,Color.rgb(211,229,240)));outer.addView(header)
   val scroll=ScrollView(this).apply{isFillViewport=true};val p=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(14),dp(14),dp(12))}
   scroll.addView(p);outer.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));content=p
-  feedback=txt("Internal Academy pilot · v0.3.1",13f,muted);p.addView(feedback);p.gap(10)
+  feedback=txt("Internal Academy pilot · v0.4.0",13f,muted);feedback?.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE;outer.addView(feedback,1);feedback?.setPadding(dp(16),dp(6),dp(16),dp(6))
   if(nav){val bar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;setBackgroundColor(Color.WHITE);setPadding(dp(3),dp(5),dp(3),dp(5))}
    for(t in listOf("Home","Campus","Safety","More")){bar.addView(Button(this).apply{text=t;isAllCaps=false;textSize=12f;setTextColor(if(t==page)teal else ink);background=shape(if(t==page)Color.rgb(220,241,239)else Color.WHITE,12);backgroundTintList=null;setOnClickListener{page=t;dashboard()}},LinearLayout.LayoutParams(0,dp(52),1f))}
    outer.addView(bar)}
@@ -204,7 +204,22 @@ class CampusActivity:FragmentActivity(){
   val teacher=(0 until roles.length()).any{roles.optString(it)=="teacher"}
   val p=scaffold(page,if(manager)"Management workspace" else "Teacher workspace",true)
   when(page){
-   "Home"->{val b=panel(p,navy);b.addView(txt("Academy workspace",20f,Color.WHITE,true));b.addView(txt(if(home.optBoolean("live_enabled"))"Campus presence enabled" else "Campus monitoring not enabled",15f,Color.rgb(159,230,223),true));b.addView(txt("Existing account & approved device required",13f,Color.WHITE));p.gap(2)
+   "Home"->{val active=home.optBoolean("live_enabled")
+    val hero=panel(p,navy)
+    hero.addView(txt("My workday",24f,Color.WHITE,true))
+    hero.addView(txt(if(active)"Campus presence is open" else "Campus presence is closed",16f,Color.WHITE))
+    if(teacher){
+     val today=panel(p)
+     today.addView(txt("My attendance",20f,ink,true))
+     if(active)button(today,"Confirm campus presence",true){beginPresence()}
+     button(today,"View my current status"){launch("Checking school record",{rpc("my_status")}){tell(obj(it).optString("status").replace('_',' '))}}
+     button(today,"View my schedule"){launch("Loading schedule",{rpc("my_schedule")}){renderSchedule(today,obj(it))}}
+    }
+    if(manager){
+     val overview=panel(p)
+     overview.addView(txt("Staff on campus",20f,ink,true))
+     button(overview,"Open attendance board",true){launch("Loading campus board",{rpc("board")}){renderBoard(overview,obj(it))}}
+    }
     val inbox=panel(p);inbox.addView(txt("Notifications",20f,ink,true));val rows=home.optJSONArray("inbox")?:JSONArray();if(rows.length()==0)inbox.addView(txt("No notifications returned.",14f,muted))
     for(i in 0 until minOf(rows.length(),8)){val n=rows.optJSONObject(i)?:continue;inbox.addView(txt(n.optString("title"),15f,ink,true));inbox.addView(txt(n.optString("body"),14f,muted));inbox.gap(8)}
     button(inbox,"Refresh dashboard",true){loadHome()}
@@ -279,15 +294,16 @@ class CampusActivity:FragmentActivity(){
  private fun freshPresence(c:JSONObject){
   if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){tell("Location permission unavailable.");return}
   locationToken?.cancel();val ct=CancellationTokenSource();locationToken=ct;val g=generation;tell("Checking fresh on-campus location…")
-  val timeout=android.os.Handler(android.os.Looper.getMainLooper());timeout.postDelayed({if(!ct.token.isCancellationRequested){ct.cancel();if(g==generation)tell("GPS request timed out.")}},20000)
+  val timeout=android.os.Handler(android.os.Looper.getMainLooper());timeout.postDelayed({if(!ct.token.isCancellationRequested){ct.cancel();if(g==generation)tell("GPS timed out. Move closer to an open area and try again.")}},20000)
   try{LocationServices.getFusedLocationProviderClient(this).getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY,ct.token).addOnSuccessListener{l->
+   if(ct.token.isCancellationRequested)return@addOnSuccessListener
    ct.cancel();timeout.removeCallbacksAndMessages(null);if(g!=generation||!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))return@addOnSuccessListener
    if(l==null||!l.hasAccuracy()||l.accuracy<=0||l.accuracy>c.optDouble("max_accuracy_m",50.0)||l.isFromMockProvider||SystemClock.elapsedRealtimeNanos()-l.elapsedRealtimeNanos !in 0..30000000000L){tell("No usable fresh GPS fix. Presence not confirmed.");return@addOnSuccessListener}
    val dist=FloatArray(1);Location.distanceBetween(l.latitude,l.longitude,c.getDouble("latitude"),c.getDouble("longitude"),dist)
    if(dist[0]+l.accuracy>c.getDouble("radius_m")){launch("Withholding outside or uncertain signal",{rpc("pause_presence")}){tell("Presence not currently verified. No outside location sent.")};return@addOnSuccessListener}
    val captured=java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",java.util.Locale.US).apply{timeZone=java.util.TimeZone.getTimeZone("UTC")}.format(java.util.Date(l.time))
    launch("Verifying campus presence",{rpc("publish_presence",j("notice_version" to c.getString("notice_version"),"monitoring_acknowledged" to true,"captured_at" to captured,"latitude" to l.latitude,"longitude" to l.longitude,"accuracy_m" to l.accuracy.toDouble(),"mock_location" to false))}){tell(obj(it).optString("status").replace('_',' '))}
-  }.addOnFailureListener{ct.cancel();timeout.removeCallbacksAndMessages(null);if(g==generation)tell("Location unavailable.")}}catch(_:Exception){ct.cancel();timeout.removeCallbacksAndMessages(null);tell("Location unavailable.")}
+  }.addOnFailureListener{if(ct.token.isCancellationRequested)return@addOnFailureListener;ct.cancel();timeout.removeCallbacksAndMessages(null);if(g==generation)tell("Location unavailable.")}}catch(_:Exception){ct.cancel();timeout.removeCallbacksAndMessages(null);tell("Location unavailable.")}
  }
  override fun onStop(){locationToken?.cancel();super.onStop()}
  override fun onDestroy(){generation++;locationToken?.cancel();worker.shutdownNow();token="";proof="";super.onDestroy()}
