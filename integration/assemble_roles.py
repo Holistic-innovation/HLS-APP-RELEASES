@@ -78,7 +78,7 @@ def assemble(role,old,new,fingerprint):
   env=dict(os.environ,LD_LIBRARY_PATH=str(tools/'lib64'))
   command([str(tools/'zipalign'),'-f','4',str(unsigned),str(aligned)],env=env)
   unsigned.unlink()
-  command(['java','-jar',str(signer),'sign','--ks',str(key),'--ks-pass','file:'+str(secret),'--key-pass','file:'+str(secret),'--v4-signing-enabled','false','--out',str(result),str(aligned)])
+  command(['java','-jar',str(signer),'sign','--ks',str(key),'--ks-pass','file:'+str(secret),'--v4-signing-enabled','false','--out',str(result),str(aligned)])
  assert cert(signer,result)==fingerprint
  command([str(tools/'zipalign'),'-c','4',str(result)],env=env)
  with ZipFile(result) as z, ZipFile(host) as source:
