@@ -1,0 +1,67 @@
+name: Check public downloads
+on:
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag (leave empty to check every public release)
+        required: false
+        type: string
+  push:
+    paths:
+      - .github/workflows/check-public-downloads.yml
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag || '' }}
+    steps:
+      - name: Download from public URLs and verify file contents
+        shell: python
+        run: |
+          import hashlib, json, os, pathlib, urllib.parse, urllib.request
+          repo = os.environ["GITHUB_REPOSITORY"]
+          base = "https://api.github.com/repos/" + repo + "/releases"
+          def get(url):
+              return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "HLS-download-check"}), timeout=120)
+          def read(url):
+              with get(url) as response:
+                  return json.load(response)
+          def pages(url):
+              index = 1
+              while True:
+                  items = read(url + "?per_page=100&page=" + str(index))
+                  yield from items
+                  if len(items) < 100:
+                      break
+                  index += 1
+          tag = os.environ["TAG"]
+          releases = [read(base + "/tags/" + urllib.parse.quote(tag, safe=""))] if tag else list(pages(base))
+          checked = 0
+          for release in releases:
+              if release["draft"]:
+                  continue
+              assets = list(pages(release["assets_url"]))
+              if not assets:
+                  raise RuntimeError("Public release has no downloadable assets: " + release["tag_name"])
+              for asset in assets:
+                  url = asset["browser_download_url"]
+                  expected = asset.get("digest")
+                  if not url.startswith("https://github.com/" + repo + "/releases/download/") or not expected or not expected.startswith("sha256:"):
+                      raise RuntimeError("Missing public URL or checksum for " + asset["name"])
+                  digest = hashlib.sha256()
+                  size = 0
+                  with get(url) as response:
+                      while chunk := response.read(1024 * 1024):
+                          digest.update(chunk)
+                          size += len(chunk)
+                  if not size or size != asset["size"] or "sha256:" + digest.hexdigest() != expected:
+                      raise RuntimeError("Public download failed verification: " + asset["name"])
+                  print("Verified", asset["name"], size, "bytes", digest.hexdigest())
+                  checked += 1
+          if checked == 0:
+              raise RuntimeError("No public downloads found")
