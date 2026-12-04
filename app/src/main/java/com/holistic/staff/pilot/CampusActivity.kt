@@ -85,7 +85,7 @@ class CampusActivity:FragmentActivity(){
  }
  private fun button(p:LinearLayout,s:String,primary:Boolean=false,fn:()->Unit){val b=Button(this).apply{text=s;isAllCaps=false;textSize=14f;setTextColor(if(primary)Color.WHITE else navy);background=shape(if(primary)teal else Color.rgb(228,239,243),12);backgroundTintList=null;stateListAnimator=null;minHeight=dp(48);setOnClickListener{fn()}};p.addView(b,LinearLayout.LayoutParams(-1,-2));p.gap(6)}
  private fun field(p:LinearLayout,h:String,initial:String="",password:Boolean=false):EditText{
-  val e=EditText(this).apply{hint=h;setText(initial);textSize=16f;isSingleLine=true;inputType=if(password)InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_CLASS_TEXT;setPadding(dp(12),dp(10),dp(12),dp(10));background=shape(Color.rgb(237,244,247),12);if(password){setAutofillHints(View.AUTOFILL_HINT_PASSWORD);isSaveEnabled=false}}
+  val e=EditText(this).apply{hint=h;setText(initial);textSize=16f;isSingleLine=true;inputType=if(password)InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_CLASS_TEXT;setPadding(dp(12),dp(10),dp(12),dp(10));background=shape(Color.rgb(237,244,247),12);if(password){if(Build.VERSION.SDK_INT>=26)setAutofillHints(View.AUTOFILL_HINT_PASSWORD);isSaveEnabled=false}}
   p.addView(e,LinearLayout.LayoutParams(-1,-2));p.gap(8);return e
  }
  private fun j(vararg p:Pair<String,Any?>)=JSONObject().apply{p.forEach{put(it.first,it.second?:JSONObject.NULL)}}
