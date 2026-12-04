@@ -1,7 +1,2 @@
-# Holistic Learning System downloads
-
-Use the [HLS App Centre](https://holistic-app-centre.vercel.app/) to find an app, or open [published Android releases](https://github.com/Holistic-innovation/HLS-APP-RELEASES/releases) and select the APK under **Assets**.
-
-[Open terminal report examples (PDF)](https://raw.githubusercontent.com/Holistic-innovation/HLS-APP-RELEASES/main/samples/HLS-terminal-report-examples.pdf). The four single-page extracts use fictional information for Crèche, KG 2, Class 1 and Class 3.
-
-After a release is published or edited, [public download checks](https://github.com/Holistic-innovation/HLS-APP-RELEASES/actions/workflows/check-public-downloads.yml) retrieve its files without signing in and compare the downloaded byte count and SHA-256 checksum with the release record. The [release policy](RELEASE-POLICY.md) covers installation testing and approval.
+# HLS Smart Staff Android hardware pilot
+Separate application ID; debug-signed testing only. No production backend, credentials, employee records, or attendance actions. Tests Android strong biometric, native QR camera/display, and explicit 15-minute local geofencing using Google Play Services. QR format intentionally incompatible with production. Camera test requires another screen. Test geofence with precise and background permission, notifications, and voluntary local location. Stop test at any time. Not a production release; do not publish through App Centre. Main release branch remains unchanged. Build with Java 17, Gradle 8.9 and Android SDK 35. CI: assembleDebug and lintDebug, then verify APK signature and package metadata. Review integration with original v5 kit and existing application signing identities after physical testing.
