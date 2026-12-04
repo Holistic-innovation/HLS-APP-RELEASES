@@ -29,7 +29,7 @@ jobs:
       - name: Verify and package
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/debug/app-debug.apk out/HLS_Smart_Staff_Pilot_0.1.0.apk
+          cp app/build/outputs/apk/debug/app-debug.apk out/HLS_Smart_Staff_Pilot_0.2.0.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs out/*.apk > out/signature.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging out/*.apk > out/package.txt
           cd out
