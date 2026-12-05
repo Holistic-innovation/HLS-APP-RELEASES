@@ -202,9 +202,10 @@ class CampusActivity:FragmentActivity(){
     loadHome()
    }
   }
-  button(box,"Request device approval SMS"){
-   AlertDialog.Builder(this).setTitle("Request verification code?").setMessage("This uses the school's existing SMS verification service and may consume SMS credit.").setNegativeButton("Cancel",null).setPositiveButton("Request"){_,_->
-    launch("Requesting code",{post("/functions/v1/ecosystem-request-otp",j("school_code" to schoolCode,"login_id" to loginId,"app_code" to appCode,"account_id" to accountId,"purpose" to "device_approval"))}){val reply=obj(it);val mask=reply.optString("destination_mask").takeUnless{it.isBlank()||it=="null"}?:"your registered number";tell(if(reply.optString("status")=="already_requested")"An earlier code for $loginId is still valid. Check $mask." else "SMS provider accepted the request for $loginId at $mask.")}
+  var requested=false
+  button(box,"Request or resend approval SMS"){
+   AlertDialog.Builder(this).setTitle(if(requested)"Code not received? Request again" else "Request verification code?").setMessage("This uses the school's existing SMS verification service and may consume SMS credit.").setNegativeButton("Cancel",null).setPositiveButton("Request"){_,_->
+    launch("Requesting code",{post("/functions/v1/ecosystem-request-otp",j("school_code" to schoolCode,"login_id" to loginId,"app_code" to appCode,"account_id" to accountId,"purpose" to "device_approval","not_received" to requested))}){requested=true;val reply=obj(it);val mask=reply.optString("destination_mask").takeUnless{it.isBlank()||it=="null"}?:"your registered number";tell(if(reply.optString("status")=="already_requested")"An earlier code for $loginId is still valid. Check $mask." else "SMS provider accepted the request for $loginId at $mask.")}
    }.show()
   }
   button(box,"Sign out"){signOut()}
@@ -219,7 +220,7 @@ class CampusActivity:FragmentActivity(){
  private fun dashboard(){
   if(token.isBlank()){loginPage();return}
   replyView=null
-  val manager=home.optBoolean("manager");val admin=home.optBoolean("administrator");val roles=home.optJSONArray("roles")?:JSONArray()
+  val manager=home.optBoolean("manager") && packageName!="com.holisticacademy.teacherlb";val admin=home.optBoolean("administrator") && packageName=="com.holisticacademy.adminap11";val roles=home.optJSONArray("roles")?:JSONArray()
   val teacher=(0 until roles.length()).any{roles.optString(it)=="teacher"}
   val p=scaffold(page,if(manager)"Management workspace" else "Teacher workspace",true)
   when(page){
