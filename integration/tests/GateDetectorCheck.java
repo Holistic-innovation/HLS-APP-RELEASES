@@ -21,6 +21,8 @@ public class GateDetectorCheck {
         assert fix(g,0,10,3,40000)==null;
         g=newGate();fix(g,0,-10,3,3000);assert fix(g,0,10,3,2000)==null;
         assert fix(g,0,10,3,4000)==null;
+        g=newGate();fix(g,0,-8,3,0);assert fix(g,0,-90,3,5000)==null;assert fix(g,0,8,3,10000)==null;
+        g=newGate();assert g.accept(Double.NaN,0,3,0)==null;assert g.accept(0,0,0,1000)==null;
         System.out.println("Gate direction, timestamp, jitter band, weak fix, side passage, gap and speed checks passed");
     }
 }
