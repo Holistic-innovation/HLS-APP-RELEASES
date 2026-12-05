@@ -29,7 +29,9 @@ public final class GateDetector {
     }
 
     public Crossing accept(double latitude, double longitude, double accuracy, long time) {
-        if (!(accuracy >= 0 && accuracy <= 12)) return null;
+        if (!(accuracy > 0 && accuracy <= 12) || !Double.isFinite(latitude) || !Double.isFinite(longitude) || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return null;
+        // Retain only transient fixes in the immediate gate approach, not off-campus travel.
+        if(Math.hypot(fence.east(longitude)-gateX,fence.north(latitude)-gateY)>60){previous=null;return null;}
         int side=fence.classify(latitude,longitude,Math.max(4,accuracy));
         if(side==0)return null;
         Fix next=new Fix(fence.east(longitude),fence.north(latitude),time,side);
