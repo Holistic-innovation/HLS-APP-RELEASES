@@ -165,7 +165,7 @@ class CampusActivity:FragmentActivity(){
   header.addView(txt("HOLISTIC LEARNING SYSTEM  /  STAFF",11f,Color.rgb(159,230,223),true));header.gap(6);header.addView(txt(title,26f,Color.WHITE,true));header.addView(txt(subtitle,13f,Color.rgb(211,229,240)));outer.addView(header)
   val scroll=ScrollView(this).apply{isFillViewport=true};val p=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(14),dp(14),dp(12))}
   scroll.addView(p);outer.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));content=p
-  feedback=txt("Internal Academy pilot · v0.5.0",13f,muted);feedback?.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE;outer.addView(feedback,1);feedback?.setPadding(dp(16),dp(6),dp(16),dp(6))
+  feedback=txt("Academy staff workspace",13f,muted);feedback?.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE;outer.addView(feedback,1);feedback?.setPadding(dp(16),dp(6),dp(16),dp(6))
   if(nav){val bar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;setBackgroundColor(Color.WHITE);setPadding(dp(3),dp(5),dp(3),dp(5))}
    for(t in listOf("Home","Campus","Safety","More")){bar.addView(Button(this).apply{text=t;isAllCaps=false;textSize=12f;setTextColor(if(t==page)teal else ink);background=shape(if(t==page)Color.rgb(220,241,239)else Color.WHITE,12);backgroundTintList=null;setOnClickListener{page=t;dashboard()}},LinearLayout.LayoutParams(0,dp(52),1f))}
    outer.addView(bar)}
@@ -250,6 +250,8 @@ class CampusActivity:FragmentActivity(){
     button(inbox,"Refresh dashboard",true){loadHome()}
    }
    "Campus"->{val c=panel(p);c.addView(txt("Campus presence",20f,ink,true));c.addView(txt("Only approved school boundaries and current working shifts. No movement trail.",14f,muted));c.gap(10)
+    if(admin)button(c,"Campus attendance settings"){launch("Loading campus settings",{rpc("config_read")}){settings(c,obj(it).optJSONObject("policy")?:JSONObject())}}
+    if(manager)button(c,"Schedule a teacher shift"){launch("Loading teachers",{rpc("staff_roster")}){shiftForm(c,array(it))}}
     if(manager)button(c,"Refresh management board",true){launch("Loading campus board",{rpc("board")}){renderBoard(c,obj(it))}}
     if(teacher){button(c,"Check my current presence",true){launch("Checking status",{rpc("my_status")}){schoolStatus(it)}};button(c,"Confirm presence on campus"){beginPresence()};button(c,"Pause my presence"){launch("Pausing",{rpc("pause_presence")}){rememberReply("Presence paused.")}};button(c,"My schedule"){launch("Loading schedule",{rpc("my_schedule")}){renderSchedule(c,obj(it))}}}
     if(!home.optBoolean("tracking_enabled"))c.addView(txt("School tracking is disabled. The administrator must approve campus settings separately.",14f,muted))
@@ -258,7 +260,51 @@ class CampusActivity:FragmentActivity(){
     button(c,"Request school assistance",true){val options=arrayOf("Medical","Security","Other");AlertDialog.Builder(this).setTitle("Type of assistance").setItems(options){_,i->confirm("Send request?","Notify authorised school management. No GPS coordinates are included."){launch("Submitting assistance",{rpc("request_assistance",j("id" to UUID.randomUUID().toString(),"category" to options[i].lowercase(),"confirm" to true))}){tell("Request recorded: "+obj(it).optString("state")+". Contact management directly if urgent.")}}}.setNegativeButton("Cancel",null).show()}
     button(c,"Refresh assistance inbox"){launch("Loading requests",{rpc("assistance_inbox")}){renderSafety(c,array(it),manager)}}
    }
-   else->{val c=panel(p);c.addView(txt("Account & device",20f,ink,true));if(admin)button(c,"Manage approved pilot members",true){launch("Loading staff roster",{rpc("pilot_roster")}){renderRoster(c,array(it))}};if(admin && packageName=="com.holisticacademy.adminap11")button(c,"Hardware diagnostics"){startActivity(Intent(this,MainActivity::class.java))};button(c,"Sign out"){signOut()};c.addView(txt("Pilot data stays in memory. Only an encrypted device proof is retained on this phone.",14f,muted))}
+   else->{val c=panel(p);c.addView(txt("Account & device",20f,ink,true));if(admin)button(c,"Manage staff access",true){launch("Loading staff roster",{rpc("pilot_roster")}){renderRoster(c,array(it))}};button(c,"Sign out"){signOut()};c.addView(txt("Pilot data stays in memory. Only an encrypted device proof is retained on this phone.",14f,muted))}
+  }
+ }
+ private fun settings(parent:LinearLayout,policy:JSONObject){
+  val b=resultPanel(parent)
+  val active=policy.optBoolean("enabled")
+  val live=policy.optBoolean("live_presence_enabled")
+  b.addView(txt(if(live)"Campus presence enabled" else "Campus presence paused",18f,ink,true))
+  val notice=field(b,"Staff notice version",policy.optString("notice_version",""))
+  if(!active){
+   val lat=field(b,"Campus centre latitude",policy.optString("latitude",""))
+   val lon=field(b,"Campus centre longitude",policy.optString("longitude",""))
+   val radius=field(b,"Approved radius in metres",policy.optString("radius_m",""))
+   val start=field(b,"Work starts (HH:mm, Ghana time)",policy.optString("work_start",""))
+   val end=field(b,"Work ends (HH:mm, Ghana time)",policy.optString("work_end",""))
+   val days=field(b,"Approved retention in days",policy.optString("retention_days",""))
+   button(b,"Save campus settings"){
+    val data=runCatching{j("notice_version" to notice.text.toString().trim(),"latitude" to lat.text.toString().toDouble(),"longitude" to lon.text.toString().toDouble(),"radius_m" to radius.text.toString().toInt(),"work_start" to start.text.toString(),"work_end" to end.text.toString(),"retention_days" to days.text.toString().toInt(),"timezone" to "Africa/Accra")}.getOrNull()
+    if(data==null){tell("Enter the campus coordinates, radius, work hours and retention period.");return@button}
+    launch("Saving policy",{rpc("config_draft",data)}){loadHome()}
+   }
+  }
+  if(live)button(b,"Pause campus presence"){confirm("Pause campus presence?","Staff will be unable to submit new campus presence signals."){launch("Pausing",{rpc("pause_campus")}){loadHome()}}}
+  else if(!policy.isNull("notice_version")){
+   val checks=listOf("Campus boundary has been validated","Staff received the live presence notice","Retention period has been approved","I authorise campus presence").map{label->CheckBox(this).apply{text=label;b.addView(this)}}
+   button(b,"Enable campus presence"){
+    if(checks.any{!it.isChecked}){tell("Complete the four confirmations first.");return@button}
+    val data=j("notice_version" to policy.getString("notice_version"),"campus_tested" to true,"staff_informed" to true,"retention_approved" to true,"authorise_activation" to true,"campus_boundary_validated" to true,"staff_notice_includes_live_presence" to true)
+    launch("Activating approved policy",{rpc("enable_campus",data)}){loadHome()}
+   }
+  }
+ }
+ private fun shiftForm(parent:LinearLayout,staff:JSONArray){
+  val b=resultPanel(parent)
+  if(staff.length()==0){b.addView(txt("No active teachers are available."));return}
+  val picker=Spinner(this);picker.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,(0 until staff.length()).map{staff.getJSONObject(it).optString("display_name")});b.addView(picker)
+  val day=field(b,"Shift date (YYYY-MM-DD)")
+  val start=field(b,"Starts (HH:mm, Ghana time)")
+  val end=field(b,"Ends (HH:mm, Ghana time)")
+  button(b,"Save teacher shift"){
+   val date=day.text.toString().trim()
+   val range=runCatching{listOf(start,end).map{java.time.LocalDateTime.parse(date+"T"+it.text.toString().trim()).atZone(java.time.ZoneId.of("Africa/Accra")).toInstant().toString()}}.getOrNull()
+   if(range==null){tell("Enter the date as YYYY-MM-DD and both times as HH:mm.");return@button}
+   val target=staff.getJSONObject(picker.selectedItemPosition)
+   confirm("Save shift for "+target.optString("display_name")+"?",date+" · "+start.text+" to "+end.text){launch("Saving shift",{rpc("schedule_shift",j("membership_id" to target.getString("membership_id"),"starts_at" to range[0],"ends_at" to range[1]))}){tell("Teacher shift saved.");b.removeAllViews()}}
   }
  }
  private fun resultPanel(parent:LinearLayout):LinearLayout{
