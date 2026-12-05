@@ -110,7 +110,7 @@ class CampusActivity:FragmentActivity(){
  }
  private fun j(vararg p:Pair<String,Any?>)=JSONObject().apply{p.forEach{put(it.first,it.second?:JSONObject.NULL)}}
  private fun tell(s:String){feedback?.text=s}
- private fun safe(s:String)=when(s){"activation_required"->"Activate your existing HLS account first in your official app.";"app_access_not_granted"->"Pilot access is not approved. Ask your school administrator.";"invalid_credentials"->"Invalid Login ID or password.";"account_temporarily_locked"->"Account temporarily locked.";"invalid_or_expired_device_approval_code"->"Invalid or expired device approval code.";"session_expired","invalid_session","PGRST301"->"Session expired. Sign in again.";"42501"->"Access denied or session expired. Check approval and sign in again.";else->"Request could not be completed. Check connectivity or contact your administrator."}
+ private fun safe(s:String)=when(s){"activation_required"->"Activate your existing HLS account first in your official app.";"app_access_not_granted"->"Pilot access is not approved. Ask your school administrator.";"invalid_credentials"->"Invalid Login ID or password.";"account_temporarily_locked"->"Account temporarily locked.";"invalid_or_expired_device_approval_code"->"Invalid or expired device approval code.";"session_expired","invalid_session","PGRST301"->"Session expired. Sign in again.";"registered_guardian_phone_required","otp_not_dispatched"->"No SMS was sent. Ask the school to verify this account’s registered number and Smart Staff access.";"account_activation_required"->"Activate this account before requesting device approval.";"sms_provider_unavailable"->"The SMS provider did not accept this request.";"too_many_requests"->"Too many requests. Wait before requesting another code.";"42501"->"Access denied or session expired. Check approval and sign in again.";else->"Request could not be completed. Check connectivity or contact your administrator."}
  private class ApiError(val code:String):Exception()
  private fun post(path:String,body:JSONObject,bearer:String=token):Any{
   val c=(URL(base+path).openConnection() as HttpsURLConnection)
@@ -186,17 +186,16 @@ class CampusActivity:FragmentActivity(){
     enrollPage()
    }
   }
-  val lab=panel(p);lab.addView(txt("Hardware laboratory",18f,ink,true));lab.addView(txt("Test biometric, QR and geofence hardware independently of school records.",14f,muted));button(lab,"Open hardware lab"){startActivity(Intent(this,MainActivity::class.java))}
   p.addView(txt("Existing account activation and password reset remain in the official HLS applications.",13f,muted))
  }
  private fun enrollPage(){
   val p=scaffold("Device approval","Protect your school account",false)
   val box=panel(p);box.addView(txt("Register this installation",20f,ink,true));box.addView(txt("New devices may require the existing HLS eight-digit device approval code. The app does not store your password or session token on disk.",14f,muted));box.gap(12)
-  val otp=field(box,"Device approval code (if requested)")
+  box.addView(txt("Signed in as "+loginId,16f,ink,true));val otp=field(box,"8-digit device approval code").apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER}
   button(box,"Verify device",true){
-   val code=otp.text.toString().trim();otp.text.clear()
+   val code=otp.text.toString().trim();if(code.isNotEmpty()&&!code.matches(Regex("[0-9]{8}"))){tell("Enter the eight digits from the device approval SMS.");return@button}
    launch("Verifying device",{
-    val dk=keystoreProof(accountId);val r=obj(post("/functions/v1/ecosystem-enroll-device",j("school_code" to schoolCode,"app_code" to appCode,"device_key" to dk,"platform" to "android","app_version" to "0.5.0-embedded","approval_code" to code)))
+    val dk=keystoreProof(accountId);val r=obj(post("/functions/v1/ecosystem-enroll-device",j("school_code" to schoolCode,"app_code" to appCode,"device_key" to dk,"platform" to "android","app_version" to "0.5.0-embedded","account_id" to accountId,"approval_code" to code)))
     j("response" to r,"proof" to dk)
    }){v->val r=obj(v);val enrolled=r.getJSONObject("response");proof=r.getString("proof");deviceId=enrolled.optString("device_id")
     if(enrolled.optBoolean("device_approval_required",true)||enrolled.optString("trust_status")!="trusted"||enrolled.optString("install_status")!="active"){tell("Device approval required. Request a code below, then verify.");return@launch}
@@ -205,7 +204,7 @@ class CampusActivity:FragmentActivity(){
   }
   button(box,"Request device approval SMS"){
    AlertDialog.Builder(this).setTitle("Request verification code?").setMessage("This uses the school's existing SMS verification service and may consume SMS credit.").setNegativeButton("Cancel",null).setPositiveButton("Request"){_,_->
-    launch("Requesting code",{post("/functions/v1/ecosystem-request-otp",j("school_code" to schoolCode,"login_id" to loginId,"app_code" to appCode,"account_id" to accountId,"purpose" to "device_approval"))}){tell("Code request accepted. Check your registered phone or contact the administrator if it does not arrive.")}
+    launch("Requesting code",{post("/functions/v1/ecosystem-request-otp",j("school_code" to schoolCode,"login_id" to loginId,"app_code" to appCode,"account_id" to accountId,"purpose" to "device_approval"))}){val reply=obj(it);val mask=reply.optString("destination_mask").takeUnless{it.isBlank()||it=="null"}?:"your registered number";tell(if(reply.optString("status")=="already_requested")"An earlier code for $loginId is still valid. Check $mask." else "SMS provider accepted the request for $loginId at $mask.")}
    }.show()
   }
   button(box,"Sign out"){signOut()}
@@ -258,7 +257,7 @@ class CampusActivity:FragmentActivity(){
     button(c,"Request school assistance",true){val options=arrayOf("Medical","Security","Other");AlertDialog.Builder(this).setTitle("Type of assistance").setItems(options){_,i->confirm("Send request?","Notify authorised school management. No GPS coordinates are included."){launch("Submitting assistance",{rpc("request_assistance",j("id" to UUID.randomUUID().toString(),"category" to options[i].lowercase(),"confirm" to true))}){tell("Request recorded: "+obj(it).optString("state")+". Contact management directly if urgent.")}}}.setNegativeButton("Cancel",null).show()}
     button(c,"Refresh assistance inbox"){launch("Loading requests",{rpc("assistance_inbox")}){renderSafety(c,array(it),manager)}}
    }
-   else->{val c=panel(p);c.addView(txt("Account & device",20f,ink,true));if(admin)button(c,"Manage approved pilot members",true){launch("Loading staff roster",{rpc("pilot_roster")}){renderRoster(c,array(it))}};button(c,"Hardware diagnostics"){startActivity(Intent(this,MainActivity::class.java))};button(c,"Sign out"){signOut()};c.addView(txt("Pilot data stays in memory. Only an encrypted device proof is retained on this phone.",14f,muted))}
+   else->{val c=panel(p);c.addView(txt("Account & device",20f,ink,true));if(admin)button(c,"Manage approved pilot members",true){launch("Loading staff roster",{rpc("pilot_roster")}){renderRoster(c,array(it))}};if(admin && packageName=="com.holisticacademy.adminap11")button(c,"Hardware diagnostics"){startActivity(Intent(this,MainActivity::class.java))};button(c,"Sign out"){signOut()};c.addView(txt("Pilot data stays in memory. Only an encrypted device proof is retained on this phone.",14f,muted))}
   }
  }
  private fun resultPanel(parent:LinearLayout):LinearLayout{
