@@ -5,9 +5,9 @@ from zipfile import ZipFile, ZIP_DEFLATED
 import copy, hashlib, json, re, shutil, subprocess, sys, tempfile, os
 
 roles=[
- ('Teacher','1.7.1','1.7.5','373aafcf004fbd18f7ef174c0be49a52edf1a85ed1810cc0b766542e63b98d3d'),
- ('Administrator','1.3.2','1.3.6','d335ed769b953884eff773945aba38c993545e61937c1ee2ce6fe8ee15efc00a'),
- ('Principal','1.1.1','1.1.8','0e0fb6dcf137033142b56dc47470234ed7ac0a03bf5d54df341cdb97148580ca')]
+ ('Teacher','1.7.1','1.7.6','373aafcf004fbd18f7ef174c0be49a52edf1a85ed1810cc0b766542e63b98d3d'),
+ ('Administrator','1.3.2','1.3.7','d335ed769b953884eff773945aba38c993545e61937c1ee2ce6fe8ee15efc00a'),
+ ('Principal','1.1.1','1.1.9','0e0fb6dcf137033142b56dc47470234ed7ac0a03bf5d54df341cdb97148580ca')]
 identity="""
 window.hlsStaffHostIdentity = function () {
  const panel = document.getElementById('app');

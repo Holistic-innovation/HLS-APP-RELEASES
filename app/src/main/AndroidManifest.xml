@@ -10,8 +10,10 @@
 <uses-feature android:name="android.hardware.camera" android:required="false"/>
 <uses-feature android:name="android.hardware.fingerprint" android:required="false"/>
 <uses-permission android:name="android.permission.RECORD_AUDIO"/><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
 <application android:name=".RoleApplication" android:hardwareAccelerated="true" android:supportsRtl="true" android:icon="@drawable/hls_host_icon" android:label="${roleLabel}" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false">
 
+<service android:name=".GateService" android:exported="false" android:foregroundServiceType="location"/>
 <activity android:name=".CampusActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
 <activity android:name="${hostClass}" android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|uiMode|keyboard" android:exported="true" android:windowSoftInputMode="adjustResize"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
 

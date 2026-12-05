@@ -49,9 +49,6 @@ class CampusActivity:FragmentActivity(){
  private val muted=Color.rgb(76,97,116)
  private val ink=Color.rgb(23,43,63)
  private val bg=Color.rgb(241,246,249)
- private val base="https://dwjufhcxaksseffgtsrq.supabase.co"
- // Public client key only; never an administrator or service-role key.
- private val anon="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR3anVmaGN4YWtzc2VmZmd0c3JxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODcyMjE0MTAsImV4cCI6MjEwMjc5NzQxMH0.YWtO8fI6s0kV_yUBC6aoIcI-KQeCMm0s1okUlJiPTPE"
  private val appCode="HAI-STAFF-PILOT"
  private val worker=Executors.newSingleThreadExecutor()
  private var token=""
@@ -111,20 +108,8 @@ class CampusActivity:FragmentActivity(){
  private fun j(vararg p:Pair<String,Any?>)=JSONObject().apply{p.forEach{put(it.first,it.second?:JSONObject.NULL)}}
  private fun tell(s:String){feedback?.text=s}
  private fun safe(s:String)=when(s){"activation_required"->"Activate your existing HLS account first in your official app.";"app_access_not_granted"->"Pilot access is not approved. Ask your school administrator.";"invalid_credentials"->"Invalid Login ID or password.";"account_temporarily_locked"->"Account temporarily locked.";"invalid_or_expired_device_approval_code"->"Invalid or expired device approval code.";"session_expired","invalid_session","PGRST301"->"Session expired. Sign in again.";"registered_guardian_phone_required","otp_not_dispatched"->"No SMS was sent. Ask the school to verify this account’s registered number and Smart Staff access.";"account_activation_required"->"Activate this account before requesting device approval.";"sms_provider_unavailable"->"The SMS provider did not accept this request.";"too_many_requests"->"Too many requests. Wait before requesting another code.";"42501"->"Access denied or session expired. Check approval and sign in again.";else->"Request could not be completed. Check connectivity or contact your administrator."}
- private class ApiError(val code:String):Exception()
- private fun post(path:String,body:JSONObject,bearer:String=token):Any{
-  val c=(URL(base+path).openConnection() as HttpsURLConnection)
-  try{
-   c.requestMethod="POST";c.connectTimeout=12000;c.readTimeout=15000;c.instanceFollowRedirects=false;c.doOutput=true
-   c.setRequestProperty("apikey",anon);c.setRequestProperty("Authorization","Bearer "+bearer.ifEmpty{anon});c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Accept","application/json")
-   c.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
-   val status=c.responseCode;val stream=if(status in 200..299)c.inputStream else c.errorStream
-   val raw=stream?.bufferedReader()?.use{it.readText()}?:""
-   val value=runCatching{org.json.JSONTokener(raw).nextValue()}.getOrNull()
-   if(status !in 200..299){val x=value as? JSONObject;throw ApiError(x?.optString("error")?.takeIf{it.isNotBlank()}?:x?.optString("code")?:"http")}
-   return value?:JSONObject()
-  }finally{c.disconnect()}
- }
+
+ private fun post(path:String,body:JSONObject,bearer:String=token):Any=StaffNetwork.post(path,body,bearer)
  private fun obj(x:Any)=x as? JSONObject?:throw ApiError("invalid_response")
  private fun array(x:Any)=x as? JSONArray?:throw ApiError("invalid_response")
  private fun rpc(action:String,data:JSONObject=JSONObject()):Any=post("/rest/v1/rpc/academy_staff_pilot_request",j("p_school" to schoolId,"p_device" to deviceId,"p_proof" to proof,"p_action" to action,"p_data" to data))
@@ -212,11 +197,40 @@ class CampusActivity:FragmentActivity(){
  }
  private fun loadHome(){launch("Loading authorised dashboard",{rpc("home")}){home=obj(it);dashboard()}}
  private fun signOut(){
+  stopService(Intent(this,GateService::class.java))
   generation++;latestReply="";replyView=null;permissionGeneration=-1;busy=false;locationToken?.cancel();pendingConfig=null
   val old=token;token="";proof="";deviceId="";schoolId="";accountId="";home=JSONObject();loginPage()
   if(old.isNotBlank())worker.execute{runCatching{post("/auth/v1/logout?scope=local",JSONObject(),old)}}
  }
  private fun confirm(title:String,message:String,fn:()->Unit){AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("Cancel",null).setPositiveButton("Confirm"){_,_->fn()}.show()}
+ private val gatePermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){allowed->
+  if(allowed && token.isNotBlank())startGate() else tell("Precise location is needed for gate recording.")}
+ private fun startGate(){
+  if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){gatePermission.launch(Manifest.permission.ACCESS_FINE_LOCATION);return}
+  launch("Checking gate and shift",{rpc("gate_watch")}){v->val c=obj(v)
+   if(!c.optBoolean("ready")){tell("A saved school gate, enabled campus monitoring and a current scheduled shift within work hours are required.");return@launch}
+   confirm("Start gate recording?","Your phone will check location during this shift, including while locked. Only estimated gate entry and exit times are sent to your school. Stop at any time from the notification."){
+    GateService.session=GateAuth(token,schoolId,deviceId,proof);GateService.initial=c
+    startForegroundService(Intent(this,GateService::class.java));tell("Gate recording requested. Check the ongoing notification.")
+   }
+  }
+ }
+ private fun gateTools(p:LinearLayout,admin:Boolean,teacher:Boolean,manager:Boolean){
+  if(admin)button(p,"Set school gate"){launch("Loading school gate",{rpc("gate_setup")}){v->
+   val box=resultPanel(p);val g=obj(v);box.addView(txt("Enter the coordinates of the middle of the gate. The campus centre must be inside, directly inward from this gate.",15f))
+   val lat=field(box,"Gate latitude",g.optString("lat"));val lon=field(box,"Gate longitude",g.optString("lon"))
+   button(box,"Save school gate"){val a=lat.text.toString().toDoubleOrNull();val b=lon.text.toString().toDoubleOrNull()
+    if(a==null||b==null||a !in -90.0..90.0||b !in -180.0..180.0)tell("Enter valid gate coordinates.")
+    else launch("Saving school gate",{rpc("gate_save",j("lat" to a,"lon" to b))}){tell("School gate saved.")}
+   }
+  }}
+  if(teacher){button(p,"Start gate recording"){startGate()};button(p,"Stop gate recording"){stopService(Intent(this,GateService::class.java));tell("Gate recording stopped.")}}
+  if(manager||teacher)button(p,"Gate crossing history"){launch("Retrieving recent crossings",{rpc("gate_history")}){v->
+   val rows=array(v);val box=resultPanel(p);box.addView(txt("Estimated gate crossings",18f,ink,true))
+   if(rows.length()==0)box.addView(txt("No recorded crossings yet."))
+   for(i in 0 until rows.length()){val r=rows.getJSONObject(i);box.addView(txt(r.optString("display_name")+" · "+r.optString("direction")+" · "+java.time.OffsetDateTime.parse(r.getString("seen_at")).atZoneSameInstant(java.time.ZoneId.of("Africa/Accra")).format(java.time.format.DateTimeFormatter.ofPattern("dd MMM HH:mm:ss"))))}
+  }}
+ }
  private fun dashboard(){
   if(token.isBlank()){loginPage();return}
   replyView=null
@@ -250,10 +264,11 @@ class CampusActivity:FragmentActivity(){
     button(inbox,"Refresh dashboard",true){loadHome()}
    }
    "Campus"->{val c=panel(p);c.addView(txt("Campus presence",20f,ink,true));c.addView(txt("Only approved school boundaries and current working shifts. No movement trail.",14f,muted));c.gap(10)
+    gateTools(c,admin,teacher,manager)
     if(admin)button(c,"Campus attendance settings"){launch("Loading campus settings",{rpc("config_read")}){settings(c,obj(it).optJSONObject("policy")?:JSONObject())}}
     if(manager)button(c,"Schedule a teacher shift"){launch("Loading teachers",{rpc("staff_roster")}){shiftForm(c,array(it))}}
     if(manager)button(c,"Refresh management board",true){launch("Loading campus board",{rpc("board")}){renderBoard(c,obj(it))}}
-    if(teacher){button(c,"Check my current presence",true){launch("Checking status",{rpc("my_status")}){schoolStatus(it)}};button(c,"Confirm presence on campus"){beginPresence()};button(c,"Pause my presence"){launch("Pausing",{rpc("pause_presence")}){rememberReply("Presence paused.")}};button(c,"My schedule"){launch("Loading schedule",{rpc("my_schedule")}){renderSchedule(c,obj(it))}}}
+    if(teacher){button(c,"Check my current presence",true){launch("Checking status",{rpc("my_status")}){schoolStatus(it)}};button(c,"Confirm presence on campus"){beginPresence()};button(c,"Pause my presence"){stopService(Intent(this,GateService::class.java));launch("Pausing",{rpc("pause_presence")}){rememberReply("Presence paused.")}};button(c,"My schedule"){launch("Loading schedule",{rpc("my_schedule")}){renderSchedule(c,obj(it))}}}
     if(!home.optBoolean("tracking_enabled"))c.addView(txt("School tracking is disabled. The administrator must approve campus settings separately.",14f,muted))
    }
    "Safety"->{val c=panel(p);c.addView(txt("Staff assistance",20f,ink,true));c.addView(txt("For immediate danger, contact local emergency services and school management directly. This in-app request is not emergency dispatch and may not be seen immediately.",14f,muted));c.gap(10)

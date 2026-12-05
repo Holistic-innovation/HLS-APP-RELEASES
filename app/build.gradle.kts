@@ -8,9 +8,9 @@ android {
  lint { disable += "ExpiredTargetSdkVersion" }
  flavorDimensions += "host"
  productFlavors {
-  create("teacher") { dimension="host"; applicationId="com.holisticacademy.teacherlb"; versionCode=175; versionName="1.7.5"; manifestPlaceholders["hostClass"]="hls.classroom.ViewActivity"; manifestPlaceholders["roleLabel"]="HLS Teacher" }
-  create("administrator") { dimension="host"; applicationId="com.holisticacademy.adminap11"; versionCode=136; versionName="1.3.6"; manifestPlaceholders["hostClass"]="hls.classroom.HardActivity"; manifestPlaceholders["roleLabel"]="HLS Administrator" }
-  create("principal") { dimension="host"; applicationId="com.holisticacademy.principal.live"; versionCode=118; versionName="1.1.8"; manifestPlaceholders["hostClass"]="hls.classroom.SaveActivity"; manifestPlaceholders["roleLabel"]="HLS Principal" }
+  create("teacher") { dimension="host"; applicationId="com.holisticacademy.teacherlb"; versionCode=176; versionName="1.7.6"; manifestPlaceholders["hostClass"]="hls.classroom.ViewActivity"; manifestPlaceholders["roleLabel"]="HLS Teacher" }
+  create("administrator") { dimension="host"; applicationId="com.holisticacademy.adminap11"; versionCode=137; versionName="1.3.7"; manifestPlaceholders["hostClass"]="hls.classroom.HardActivity"; manifestPlaceholders["roleLabel"]="HLS Administrator" }
+  create("principal") { dimension="host"; applicationId="com.holisticacademy.principal.live"; versionCode=119; versionName="1.1.9"; manifestPlaceholders["hostClass"]="hls.classroom.SaveActivity"; manifestPlaceholders["roleLabel"]="HLS Principal" }
  }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }
