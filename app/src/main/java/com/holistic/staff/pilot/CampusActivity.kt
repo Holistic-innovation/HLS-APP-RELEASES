@@ -209,9 +209,41 @@ class CampusActivity:FragmentActivity(){
   if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){gatePermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION));return}
   launch("Checking gate and shift",{rpc("gate_watch_v2")}){v->val c=obj(v)
    if(!c.optBoolean("ready")){tell("A saved school gate, enabled campus monitoring and a current scheduled shift within work hours are required.");return@launch}
-   confirm("Start gate recording?","Your phone will check location during this shift, including while locked. Only estimated gate entry and exit times are sent to your school. Stop at any time from the notification."){
+   confirm("Start gate recording?","Your phone will check location during this shift, including while locked. Only estimated gate entry and exit times are sent to your school. Pending events are encrypted on this device if disconnected. Stop at any time from the notification."){
     GateService.session=GateAuth(token,schoolId,deviceId,proof);GateService.initial=c
     startForegroundService(Intent(this,GateService::class.java));tell("Gate recording requested. Check the ongoing notification.")
+   }
+  }
+ }
+ private fun pendingGateRecords(p:LinearLayout){
+  val a=GateAuth(token,schoolId,deviceId,proof)
+  launch("Synchronising recent gate records",{GateOutbox.flush(this,a);GateOutbox.list(this,a)}){v->
+   @Suppress("UNCHECKED_CAST") val rows=v as List<JSONObject>
+   val box=resultPanel(p);box.addView(txt("Pending gate records",18f,ink,true))
+   box.addView(txt("Recent crossings retry with the original identifier. Older estimates may be submitted as unverified attendance for school review, not as confirmed presence. Check gate history first. Local pending records expire after 24 hours.",14f,muted))
+   if(rows.isEmpty())box.addView(txt("No pending gate records."))
+   for(event in rows){
+    val id=event.getString("id");val direction=event.getString("direction")
+    val stamp=java.time.Instant.parse(event.getString("seen_at"))
+    box.addView(txt(direction.replaceFirstChar{it.uppercase()}+" · "+stamp.atZone(java.time.ZoneId.of("Africa/Accra")).format(java.time.format.DateTimeFormatter.ofPattern("dd MMM HH:mm:ss")),15f,ink,true))
+    if(System.currentTimeMillis()-stamp.toEpochMilli()<=120000L){box.addView(txt("Awaiting gate confirmation. Retry when connected.",14f,muted));continue}
+    val choices=if(direction=="entry")arrayOf("arrival","return") else arrayOf("departure","temporary_exit")
+    button(box,"Submit for attendance review"){
+     val existing=event.optString("review_kind")
+     val allowed=if(existing.isBlank())choices else arrayOf(existing)
+     AlertDialog.Builder(this).setTitle("Select the actual attendance event").setItems(allowed.map{it.replace('_',' ')}.toTypedArray()){_,i->
+      val kind=allowed[i]
+      confirm("Submit unverified attendance?","Confirm that this accurately describes your own movement. This is an estimated time, not proof of attendance. School management must review it."){
+       launch("Submitting attendance for review",{
+        val e=GateOutbox.prepareReview(this,a,id,kind)
+        val payload=j("id" to id,"shift_id" to e.getString("shift_id"),"captured_at" to e.getString("seen_at"),"kind" to kind,"notice_version" to e.getString("notice_version"),"confirm" to true)
+        val reply=a.call("offline_attendance",payload)
+        check(reply.optString("id")==id && reply.optString("evidence")=="uncertain")
+        GateOutbox.remove(this,a,id);reply
+       }){reply->rememberReply("Submitted for school review: "+obj(reply).optString("state"));dashboard()}
+      }
+     }.setNegativeButton("Cancel",null).show()
+    }
    }
   }
  }
@@ -224,7 +256,7 @@ class CampusActivity:FragmentActivity(){
     else launch("Saving school gate",{rpc("gate_save",j("lat" to a,"lon" to b))}){tell("School gate saved.")}
    }
   }}
-  if(teacher){button(p,"Start gate recording"){startGate()};button(p,"Stop gate recording"){stopService(Intent(this,GateService::class.java));tell("Gate recording stopped.")}}
+  if(teacher){button(p,"Start gate recording"){startGate()};button(p,"Stop gate recording"){stopService(Intent(this,GateService::class.java));tell("Gate recording stopped.")};button(p,"Sync pending gate records"){pendingGateRecords(p)}}
   if(manager||teacher)button(p,"Gate crossing history"){launch("Retrieving recent crossings",{rpc("gate_history")}){v->
    val rows=array(v);val box=resultPanel(p);box.addView(txt("Estimated gate crossings",18f,ink,true))
    if(rows.length()==0)box.addView(txt("No recorded crossings yet."))
@@ -276,7 +308,7 @@ class CampusActivity:FragmentActivity(){
     button(c,"Request school assistance",true){val options=arrayOf("Medical","Security","Other");AlertDialog.Builder(this).setTitle("Type of assistance").setItems(options){_,i->confirm("Send request?","Notify authorised school management. No GPS coordinates are included."){launch("Submitting assistance",{rpc("request_assistance",j("id" to UUID.randomUUID().toString(),"category" to options[i].lowercase(),"confirm" to true))}){tell("Request recorded: "+obj(it).optString("state")+". Contact management directly if urgent.")}}}.setNegativeButton("Cancel",null).show()}
     button(c,"Refresh assistance inbox"){launch("Loading requests",{rpc("assistance_inbox")}){renderSafety(c,array(it),manager)}}
    }
-   else->{val c=panel(p);c.addView(txt("Account & device",20f,ink,true));if(admin)button(c,"Manage staff access",true){launch("Loading staff roster",{rpc("pilot_roster")}){renderRoster(c,array(it))}};button(c,"Sign out"){signOut()};c.addView(txt("Pilot data stays in memory. Only an encrypted device proof is retained on this phone.",14f,muted))}
+   else->{val c=panel(p);c.addView(txt("Account & device",20f,ink,true));if(admin)button(c,"Manage staff access",true){launch("Loading staff roster",{rpc("pilot_roster")}){renderRoster(c,array(it))}};button(c,"Sign out"){signOut()};c.addView(txt("Pilot data stays in memory. Encrypted device proof and pending gate events may be retained on this phone. No movement trail or session token is stored.",14f,muted))}
   }
  }
  private val fencePermissions=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){grants->

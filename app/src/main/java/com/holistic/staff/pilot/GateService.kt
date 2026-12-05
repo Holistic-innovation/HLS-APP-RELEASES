@@ -68,9 +68,15 @@ class GateService:Service(){
  }}
  private val refresh=object:Runnable{override fun run(){
   val a=auth?:return
-  worker.execute{val c=runCatching{a.call("gate_watch_v2")}.getOrNull()
-   handler.post{if(running){if(c==null||!c.optBoolean("ready")||listOf("shift_id","revision","notice_version","fence_revision").any{c.optString(it)!=config.optString(it)})stopWatch()
-   else {configure(c);handler.postDelayed(this,25000)}}}
+  worker.execute{val result=runCatching{a.call("gate_watch_v2")}
+   val c=result.getOrNull()
+   handler.post{if(running){
+    if(c==null){
+     // Never extend the last authorised lease while disconnected.
+     if(result.exceptionOrNull() is ApiError)stopWatch() else handler.postDelayed(this,5000)
+    }else if(!c.optBoolean("ready")||listOf("shift_id","revision","notice_version","fence_revision").any{c.optString(it)!=config.optString(it)})stopWatch()
+    else {configure(c);handler.postDelayed(this,25000);worker.execute{runCatching{GateOutbox.flush(this@GateService,a)}}}
+   }}
   }
  }}
  override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
@@ -96,8 +102,13 @@ class GateService:Service(){
   val event=JSONObject().put("id",UUID.randomUUID().toString()).put("direction",crossing.direction).put("seen_at",Instant.ofEpochMilli(serverOffset+crossing.time).toString())
   for(key in listOf("shift_id","revision","notice_version","fence_revision"))event.put(key,config.getString(key))
   val a=auth?:return
-  worker.execute{val saved=runCatching{a.call("gate_event_v2",event)}.recoverCatching{a.call("gate_event_v2",event)}.getOrNull()?.optBoolean("saved")==true
-   if(!saved)handler.post{if(running){android.widget.Toast.makeText(this,"Crossing could not be saved. Recording stopped.",android.widget.Toast.LENGTH_LONG).show();stopWatch()}}}
+  worker.execute{
+   val stored=runCatching{GateOutbox.add(this,a,event)}.isSuccess
+   if(!stored){handler.post{if(running){android.widget.Toast.makeText(this,"Secure storage unavailable. Gate recording stopped; contact school management.",android.widget.Toast.LENGTH_LONG).show();stopWatch()}};return@execute}
+   val saved=runCatching{a.call("gate_event_v2",event)}.getOrNull()?.optBoolean("saved")==true
+   if(saved)runCatching{GateOutbox.remove(this,a,event.getString("id"))}
+   else handler.post{if(running)android.widget.Toast.makeText(this,"Crossing saved securely on this phone; pending school confirmation.",android.widget.Toast.LENGTH_SHORT).show()}
+  }
  }
  override fun onDestroy(){running=false;handler.removeCallbacksAndMessages(null);fused.removeLocationUpdates(cb);worker.shutdown();session=null;initial=null;auth=null;stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy()}
 }

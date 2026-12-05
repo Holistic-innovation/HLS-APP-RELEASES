@@ -1,6 +1,8 @@
 name: Embedded Smart Staff role templates
 on:
   push:
+    branches: [smart-staff-role-integration, smart-staff-polygon-offline]
+  pull_request:
     branches: [smart-staff-role-integration]
 permissions:
   contents: read
@@ -13,6 +15,11 @@ jobs:
         with: {distribution: temurin, java-version: '17'}
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.9'}
+      - name: Verify polygon and gate detector
+        run: |
+          mkdir -p /tmp/gate-check
+          javac -d /tmp/gate-check app/src/main/java/com/holistic/staff/pilot/SchoolFence.java app/src/main/java/com/holistic/staff/pilot/GateDetector.java integration/tests/GateDetectorCheck.java
+          java -ea -cp /tmp/gate-check com.holistic.staff.pilot.GateDetectorCheck
       - run: gradle --no-daemon :app:assembleDebug
       - run: |
           mkdir out
