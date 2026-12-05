@@ -1,3 +1,4 @@
+from pathlib import Path
 import re
 PREFIX='assets/www/'
 removed_books=('assets/workbook-library/','assets/workbook-a/','assets/workbook-b/')
@@ -45,4 +46,8 @@ def live(js):
  js=js.replace("window.hlsFocusView?.('video');","if(!document.fullscreenElement)cameras.requestFullscreen?.().catch(()=>{});")
  js=js.replace("Waiting for learners · 0 of 4 seats occupied","Waiting for learners to join")
  assert 'shareBtn' not in js and 'openTeacherBooks' not in js
+ js=re.sub(r" const cycleVideo=.*?dockHead.append\([^;]+;",lambda _:Path(__file__).with_name("live-camera.js").read_text(),js,flags=re.S) if " const cycleVideo=" in js else js.replace("dockHead.append(dockTitle,label,videoToggle);",Path(__file__).with_name("live-camera.js").read_text())
+ js=js.replace("const sid=session,token=attempt;","cameras.classList.remove('staff-video-full');exitFull.hidden=true;const sid=session,token=attempt;")
+ js=js.replace("toggle.hidden=!!session;","flip.hidden=!media;expand.hidden=!media;toggle.hidden=!!session;")
+ if 'const links=new Map()' not in js:js=js.replace(' const self=video(true);',' const links=new Map();\n const self=video(true);')
  return js
