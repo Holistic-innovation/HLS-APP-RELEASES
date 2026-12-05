@@ -1,12 +1,13 @@
 """Assemble original role payloads with matching embedded Android hosts."""
 from pathlib import Path
+from role_views import removed,page,live
 from zipfile import ZipFile, ZIP_DEFLATED
 import copy, hashlib, json, re, shutil, subprocess, sys, tempfile, os
 
 roles=[
- ('Teacher','1.7.1','1.7.2','373aafcf004fbd18f7ef174c0be49a52edf1a85ed1810cc0b766542e63b98d3d'),
- ('Administrator','1.3.2','1.3.3','d335ed769b953884eff773945aba38c993545e61937c1ee2ce6fe8ee15efc00a'),
- ('Principal','1.1.1','1.1.5','0e0fb6dcf137033142b56dc47470234ed7ac0a03bf5d54df341cdb97148580ca')]
+ ('Teacher','1.7.1','1.7.3','373aafcf004fbd18f7ef174c0be49a52edf1a85ed1810cc0b766542e63b98d3d'),
+ ('Administrator','1.3.2','1.3.4','d335ed769b953884eff773945aba38c993545e61937c1ee2ce6fe8ee15efc00a'),
+ ('Principal','1.1.1','1.1.6','0e0fb6dcf137033142b56dc47470234ed7ac0a03bf5d54df341cdb97148580ca')]
 identity="""
 window.hlsStaffHostIdentity = function () {
  const panel = document.getElementById('app');
@@ -54,7 +55,7 @@ def assemble(role,old,new,fingerprint):
     if dex(path):
      index=int(path[7:-4] or '1')
      copy_entry(legacy,entry,f'classes{dex_count+index}.dex');continue
-    if not path.startswith('assets/'):continue
+    if not path.startswith('assets/') or removed(path):continue
     assert path not in out.NameToInfo,path
     patch=patchdir/path.removeprefix('assets/www/')
     override=role=='Principal' and path.startswith('assets/www/') and patch.is_file()
@@ -64,17 +65,20 @@ def assemble(role,old,new,fingerprint):
      pattern=r'(const core=HolisticManaged\.create\([^\n]*?\);)'
      js,n=re.subn(pattern,lambda m:m.group(1)+identity,js,count=1)
      assert n==1
-     payload=js.encode()
+     payload=js.replace('Live Class & Book','Live Class').replace('window.openTeacherBooks()','window.openLiveClass()').encode()
      command(['node','--check'],input=js,text=True)
     if path=='assets/www/index.html':
      html=(payload or legacy.read(entry)).decode()
      html=html.replace(old+'</small>',new+'</small>').replace('1.1.3</small>',new+'</small>')
-     payload=html.encode()
+     payload=page(html).encode()
+    if path=='assets/www/live-call.js':
+     payload=live((payload or legacy.read(entry)).decode()).encode()
+     command(['node','--check'],input=payload)
     copy_entry(legacy,entry,path,payload)
    if role=='Principal':
     for p in patchdir.iterdir():
      target='assets/www/'+p.name
-     if p.is_file() and target not in out.NameToInfo:out.write(p,target,compress_type=ZIP_DEFLATED)
+     if p.is_file() and not removed(target) and target not in out.NameToInfo:out.write(p,target,compress_type=ZIP_DEFLATED)
   env=dict(os.environ,LD_LIBRARY_PATH=str(tools/'lib64'))
   command([str(tools/'zipalign'),'-f','4',str(unsigned),str(aligned)],env=env)
   unsigned.unlink()
@@ -83,9 +87,10 @@ def assemble(role,old,new,fingerprint):
  command([str(tools/'zipalign'),'-c','4',str(result)],env=env)
  with ZipFile(result) as z, ZipFile(host) as source:
   assert z.testzip() is None
-  assert not set(n for n in source.namelist() if n.startswith('assets/'))-set(z.namelist())
+  assert not set(n for n in source.namelist() if n.startswith('assets/') and not removed(n))-set(z.namelist())
   assert len(z.namelist())==len(set(z.namelist()))
-  assert all(z.getinfo(n).CRC==source.getinfo(n).CRC for n in source.namelist() if n.startswith('assets/') and n not in ['assets/www/app.js','assets/www/index.html'] and not (role=='Principal' and (patchdir/n.removeprefix('assets/www/')).is_file()))
+  assert all(z.getinfo(n).CRC==source.getinfo(n).CRC for n in source.namelist() if n.startswith('assets/') and not removed(n) and n not in ['assets/www/app.js','assets/www/index.html','assets/www/live-call.js'] and not (role=='Principal' and (patchdir/n.removeprefix('assets/www/')).is_file()))
  print('Verified',result,result.stat().st_size,flush=True)
 if __name__=='__main__':
  for role in roles:assemble(*role)
+
