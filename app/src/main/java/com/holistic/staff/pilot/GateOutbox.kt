@@ -55,10 +55,20 @@ internal object GateOutbox {
  @Synchronized fun remove(c:Context,a:GateAuth,id:String) {
   java.util.UUID.fromString(id);check(prefs(c).edit().remove(scope(a)+id).commit())
  }
+ @Synchronized fun prepareReview(c:Context,a:GateAuth,id:String,kind:String):JSONObject {
+  val event=list(c,a).firstOrNull{it.getString("id")==id}?:error("Record no longer pending")
+  require(System.currentTimeMillis()-Instant.parse(event.getString("seen_at")).toEpochMilli()>120000L)
+  require(kind in if(event.getString("direction")=="entry")listOf("arrival","return") else listOf("departure","temporary_exit"))
+  require(!event.has("review_kind")||event.getString("review_kind")==kind)
+  event.put("review_kind",kind)
+  val name=scope(a)+id
+  check(prefs(c).edit().putString(name,encrypt(name,event)).commit())
+  return event
+ }
  /** Same UUID on retries. Never convert old estimates into confirmed attendance. */
  fun flush(c:Context,a:GateAuth):Int {
   val events=list(c,a)
-  for(e in events){
+  for(e in events.filter{!it.has("review_kind") && (System.currentTimeMillis()-Instant.parse(it.getString("seen_at")).toEpochMilli()) in -5000L..115000L}.take(4)){
    val age=System.currentTimeMillis()-Instant.parse(e.getString("seen_at")).toEpochMilli()
    if(age !in -5000L..115000L)continue
    val saved=try{a.call("gate_event_v2",e).optBoolean("saved")}catch(_:Exception){false}
