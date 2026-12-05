@@ -11,39 +11,43 @@ import org.json.JSONTokener
 
 class RoleApplication : Application(), Application.ActivityLifecycleCallbacks {
  override fun onCreate(){super.onCreate();registerActivityLifecycleCallbacks(this)}
- override fun onActivityCreated(a:Activity,state:Bundle?){
+ private val handler=android.os.Handler(android.os.Looper.getMainLooper())
+ private var watch:Runnable?=null
+ override fun onActivityCreated(a:Activity,state:Bundle?){}
+ override fun onActivityResumed(a:Activity){
   if(!a.javaClass.name.startsWith("hls.classroom."))return
-  a.window.decorView.post {
-   if(a.isDestroyed)return@post
-   val root=a.findViewById<FrameLayout>(android.R.id.content) ?: return@post
-   val web=findWeb(root) ?: return@post
-   val bar=Button(a).apply{
-    text="Smart Staff";isAllCaps=false;setTextColor(android.graphics.Color.WHITE);setBackgroundColor(0xff104c52.toInt())
-    setOnClickListener {
-     if(web.url?.substringBefore('?')!="file:///android_asset/www/index.html"){Toast.makeText(a,"Open your role dashboard first.",Toast.LENGTH_SHORT).show();return@setOnClickListener}
-     web.evaluateJavascript("JSON.stringify(window.hlsStaffHostIdentity?.() || null)"){encoded->
-      if(a.isFinishing||a.isDestroyed)return@evaluateJavascript
-      val identity=runCatching{JSONObject(JSONTokener(encoded).nextValue() as String)}.getOrNull()
-      if(identity==null){Toast.makeText(a,"Sign in to your role app first.",Toast.LENGTH_SHORT).show();return@evaluateJavascript}
-      a.startActivity(Intent(a,CampusActivity::class.java).putExtra("login_id",identity.getString("login")).putExtra("account_id",identity.getString("account")).putExtra("school_id",identity.getString("school")))
+  val root=a.window.decorView
+  val check=object:Runnable{
+   var web:WebView?=null
+   var claimed=false
+   override fun run(){
+    if(watch!==this || a.isFinishing || a.isDestroyed)return
+    if(web?.isAttachedToWindow!=true)web=findWeb(root)
+    val v=web
+    val uri=v?.url?.let{android.net.Uri.parse(it)}
+    val requested=uri?.scheme=="file" && uri.authority.isNullOrEmpty() && uri.path=="/android_asset/www/index.html" && uri.fragment=="open-smart-staff"
+    if(!requested)claimed=false
+    if(requested && !claimed && v!=null){
+     claimed=true
+     v.evaluateJavascript("(function(){location.hash='';return JSON.stringify(window.hlsStaffHostIdentity?.() || null)})()"){encoded->
+      if(watch!==this || a.isDestroyed || a.isFinishing)return@evaluateJavascript
+      val id=runCatching{JSONObject(JSONTokener(encoded).nextValue() as String)}.getOrNull()
+      if(id==null){Toast.makeText(a,"Sign in to your role dashboard first.",Toast.LENGTH_SHORT).show();return@evaluateJavascript}
+      a.startActivity(Intent(a,CampusActivity::class.java).putExtra("login_id",id.getString("login")).putExtra("account_id",id.getString("account")).putExtra("school_id",id.getString("school")))
      }
     }
+    handler.postDelayed(this,350)
    }
-   val height=(48*a.resources.displayMetrics.density+0.5f).toInt()
-   val host=root.getChildAt(0) ?: return@post
-   val params=host.layoutParams as? FrameLayout.LayoutParams ?: return@post
-   params.topMargin+=height;host.layoutParams=params
-   root.addView(bar,FrameLayout.LayoutParams(-1,height,Gravity.TOP))
   }
+  watch?.let{handler.removeCallbacks(it)};watch=check;handler.post(check)
  }
+ override fun onActivityPaused(a:Activity){if(a.javaClass.name.startsWith("hls.classroom.")){watch?.let{handler.removeCallbacks(it)};watch=null}}
  private fun findWeb(view:View):WebView?{
   if(view is WebView)return view
   if(view is ViewGroup)for(i in 0 until view.childCount)findWeb(view.getChildAt(i))?.let{return it}
   return null
  }
  override fun onActivityStarted(a:Activity){}
- override fun onActivityResumed(a:Activity){}
- override fun onActivityPaused(a:Activity){}
  override fun onActivityStopped(a:Activity){}
  override fun onActivitySaveInstanceState(a:Activity,b:Bundle){}
  override fun onActivityDestroyed(a:Activity){}
