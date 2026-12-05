@@ -46,14 +46,14 @@ class GateService:Service(){
  private var auth:GateAuth?=null
  private var config=JSONObject()
  private var running=false
- private var previous:Location?=null
+ private lateinit var detector:GateDetector
  private var stopAt=0L
  private var validUntil=0L
  private var serverOffset=0L
  private val fused by lazy{LocationServices.getFusedLocationProviderClient(this)}
  private val cb=object:LocationCallback(){override fun onLocationResult(result:LocationResult){result.locations.forEach{sample(it)}}}
  override fun onBind(intent:Intent?)=null
- private fun stopWatch(){running=false;previous=null;fused.removeLocationUpdates(cb);stopSelf()}
+ private fun stopWatch(){running=false;fused.removeLocationUpdates(cb);stopSelf()}
  private fun configure(c:JSONObject){
   val now=SystemClock.elapsedRealtime()
   serverOffset=Instant.parse(c.getString("server_time")).toEpochMilli()-now
@@ -83,7 +83,7 @@ class GateService:Service(){
   startForeground(7104,note)
   auth=session;val c=initial
   if(auth==null||c==null||checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){stopWatch();return START_NOT_STICKY}
-  configure(c);running=true
+  configure(c);detector=GateDetector(c.getDouble("gate_lat"),c.getDouble("gate_lon"),c.getDouble("latitude"),c.getDouble("longitude"));running=true
   val req=LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY,3000).setMinUpdateIntervalMillis(1500).build()
   fused.requestLocationUpdates(req,cb,Looper.getMainLooper()).addOnFailureListener{stopWatch()}
   handler.post(tick);handler.postDelayed(refresh,25000)
@@ -92,20 +92,8 @@ class GateService:Service(){
  private fun sample(l:Location){
   if(!running || SystemClock.elapsedRealtime()>=validUntil)return
   if(l.isFromMockProvider||!l.hasAccuracy()||l.accuracy !in 0f..minOf(12f,config.getDouble("max_accuracy_m").toFloat())||(SystemClock.elapsedRealtimeNanos()-l.elapsedRealtimeNanos) !in 0L..10000000000L)return
-  val gateLat=config.getDouble("gate_lat");val gateLon=config.getDouble("gate_lon")
-  val k=111195.0*cos(Math.toRadians(gateLat))
-  val cx=(config.getDouble("longitude")-gateLon)*k;val cy=(config.getDouble("latitude")-gateLat)*111195
-  val norm=hypot(cx,cy);if(norm<10)return
-  fun along(p:Location)=((p.longitude-gateLon)*k*cx+(p.latitude-gateLat)*111195*cy)/norm
-  fun across(p:Location)=((p.longitude-gateLon)*k*cy-(p.latitude-gateLat)*111195*cx)/norm
-  val y=along(l);if(abs(y)<maxOf(4.0,l.accuracy.toDouble()))return
-  val old=previous;previous=l;if(old==null)return
-  val x=along(old);val dt=(l.elapsedRealtimeNanos-old.elapsedRealtimeNanos)/1e9
-  if(x*y>=0 || dt !in 1.0..35.0 || old.distanceTo(l)>50 || old.distanceTo(l)/dt>4.0)return
-  val frac=-x/(y-x)
-  if(abs(across(old)+(across(l)-across(old))*frac)>8.0)return
-  val seen=serverOffset+((old.elapsedRealtimeNanos+(l.elapsedRealtimeNanos-old.elapsedRealtimeNanos)*frac)/1e6).toLong()
-  val event=JSONObject().put("id",UUID.randomUUID().toString()).put("direction",if(y>0)"entry" else "exit").put("seen_at",Instant.ofEpochMilli(seen).toString())
+  val crossing=detector.accept(l.latitude,l.longitude,l.accuracy.toDouble(),l.elapsedRealtimeNanos/1000000)?:return
+  val event=JSONObject().put("id",UUID.randomUUID().toString()).put("direction",crossing.direction).put("seen_at",Instant.ofEpochMilli(serverOffset+crossing.time).toString())
   for(key in listOf("shift_id","revision","notice_version"))event.put(key,config.getString(key))
   val a=auth?:return
   worker.execute{val saved=runCatching{a.call("gate_event",event)}.recoverCatching{a.call("gate_event",event)}.getOrNull()?.optBoolean("saved")==true

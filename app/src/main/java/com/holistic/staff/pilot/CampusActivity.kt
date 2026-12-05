@@ -203,10 +203,10 @@ class CampusActivity:FragmentActivity(){
   if(old.isNotBlank())worker.execute{runCatching{post("/auth/v1/logout?scope=local",JSONObject(),old)}}
  }
  private fun confirm(title:String,message:String,fn:()->Unit){AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("Cancel",null).setPositiveButton("Confirm"){_,_->fn()}.show()}
- private val gatePermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){allowed->
-  if(allowed && token.isNotBlank())startGate() else tell("Precise location is needed for gate recording.")}
+ private val gatePermission=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){grants->
+  if(grants[Manifest.permission.ACCESS_FINE_LOCATION]==true && token.isNotBlank())startGate() else tell("Precise location is needed for gate recording.")}
  private fun startGate(){
-  if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){gatePermission.launch(Manifest.permission.ACCESS_FINE_LOCATION);return}
+  if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){gatePermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION));return}
   launch("Checking gate and shift",{rpc("gate_watch")}){v->val c=obj(v)
    if(!c.optBoolean("ready")){tell("A saved school gate, enabled campus monitoring and a current scheduled shift within work hours are required.");return@launch}
    confirm("Start gate recording?","Your phone will check location during this shift, including while locked. Only estimated gate entry and exit times are sent to your school. Stop at any time from the notification."){
