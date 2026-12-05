@@ -107,7 +107,7 @@ class CampusActivity:FragmentActivity(){
  }
  private fun j(vararg p:Pair<String,Any?>)=JSONObject().apply{p.forEach{put(it.first,it.second?:JSONObject.NULL)}}
  private fun tell(s:String){feedback?.text=s}
- private fun safe(s:String)=when(s){"activation_required"->"Activate your existing HLS account first in your official app.";"app_access_not_granted"->"Pilot access is not approved. Ask your school administrator.";"invalid_credentials"->"Invalid Login ID or password.";"account_temporarily_locked"->"Account temporarily locked.";"invalid_or_expired_device_approval_code"->"Invalid or expired device approval code.";"session_expired","invalid_session","PGRST301"->"Session expired. Sign in again.";"registered_guardian_phone_required","otp_not_dispatched"->"No SMS was sent. Ask the school to verify this account’s registered number and Smart Staff access.";"account_activation_required"->"Activate this account before requesting device approval.";"sms_provider_unavailable"->"The SMS provider did not accept this request.";"too_many_requests"->"Too many requests. Wait before requesting another code.";"42501"->"Access denied or session expired. Check approval and sign in again.";else->"Request could not be completed. Check connectivity or contact your administrator."}
+ private fun safe(s:String)=when(s){"P0001"->"The school could not accept this change. For a fence, check for repeated or crossing corners and reopen the latest survey. Save the fence before enabling attendance.";"activation_required"->"Activate your existing HLS account first in your official app.";"app_access_not_granted"->"Pilot access is not approved. Ask your school administrator.";"invalid_credentials"->"Invalid Login ID or password.";"account_temporarily_locked"->"Account temporarily locked.";"invalid_or_expired_device_approval_code"->"Invalid or expired device approval code.";"session_expired","invalid_session","PGRST301"->"Session expired. Sign in again.";"registered_guardian_phone_required","otp_not_dispatched"->"No SMS was sent. Ask the school to verify this account’s registered number and Smart Staff access.";"account_activation_required"->"Activate this account before requesting device approval.";"sms_provider_unavailable"->"The SMS provider did not accept this request.";"too_many_requests"->"Too many requests. Wait before requesting another code.";"42501"->"Access denied or session expired. Check approval and sign in again.";else->"Request could not be completed. Check connectivity or contact your administrator."}
 
  private fun post(path:String,body:JSONObject,bearer:String=token):Any=StaffNetwork.post(path,body,bearer)
  private fun obj(x:Any)=x as? JSONObject?:throw ApiError("invalid_response")
@@ -207,7 +207,7 @@ class CampusActivity:FragmentActivity(){
   if(grants[Manifest.permission.ACCESS_FINE_LOCATION]==true && token.isNotBlank())startGate() else tell("Precise location is needed for gate recording.")}
  private fun startGate(){
   if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){gatePermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION));return}
-  launch("Checking gate and shift",{rpc("gate_watch")}){v->val c=obj(v)
+  launch("Checking gate and shift",{rpc("gate_watch_v2")}){v->val c=obj(v)
    if(!c.optBoolean("ready")){tell("A saved school gate, enabled campus monitoring and a current scheduled shift within work hours are required.");return@launch}
    confirm("Start gate recording?","Your phone will check location during this shift, including while locked. Only estimated gate entry and exit times are sent to your school. Stop at any time from the notification."){
     GateService.session=GateAuth(token,schoolId,deviceId,proof);GateService.initial=c
@@ -217,7 +217,7 @@ class CampusActivity:FragmentActivity(){
  }
  private fun gateTools(p:LinearLayout,admin:Boolean,teacher:Boolean,manager:Boolean){
   if(admin)button(p,"Set school gate"){launch("Loading school gate",{rpc("gate_setup")}){v->
-   val box=resultPanel(p);val g=obj(v);box.addView(txt("Enter the coordinates of the middle of the gate. The campus centre must be inside, directly inward from this gate.",15f))
+   val box=resultPanel(p);val g=obj(v);box.addView(txt("Enter the coordinates of the middle of the gate on the saved school fence.",15f))
    val lat=field(box,"Gate latitude",g.optString("lat"));val lon=field(box,"Gate longitude",g.optString("lon"))
    button(box,"Save school gate"){val a=lat.text.toString().toDoubleOrNull();val b=lon.text.toString().toDoubleOrNull()
     if(a==null||b==null||a !in -90.0..90.0||b !in -180.0..180.0)tell("Enter valid gate coordinates.")
@@ -264,6 +264,7 @@ class CampusActivity:FragmentActivity(){
     button(inbox,"Refresh dashboard",true){loadHome()}
    }
    "Campus"->{val c=panel(p);c.addView(txt("Campus presence",20f,ink,true));c.addView(txt("Only approved school boundaries and current working shifts. No movement trail.",14f,muted));c.gap(10)
+    if(admin)button(c,"Survey school fence",true){launch("Loading school fence",{rpc("fence_read")}){fenceEditor(c,obj(it))}}
     gateTools(c,admin,teacher,manager)
     if(admin)button(c,"Campus attendance settings"){launch("Loading campus settings",{rpc("config_read")}){settings(c,obj(it).optJSONObject("policy")?:JSONObject())}}
     if(manager)button(c,"Schedule a teacher shift"){launch("Loading teachers",{rpc("staff_roster")}){shiftForm(c,array(it))}}
@@ -278,6 +279,47 @@ class CampusActivity:FragmentActivity(){
    else->{val c=panel(p);c.addView(txt("Account & device",20f,ink,true));if(admin)button(c,"Manage staff access",true){launch("Loading staff roster",{rpc("pilot_roster")}){renderRoster(c,array(it))}};button(c,"Sign out"){signOut()};c.addView(txt("Pilot data stays in memory. Only an encrypted device proof is retained on this phone.",14f,muted))}
   }
  }
+ private val fencePermissions=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){grants->
+  tell(if(grants[Manifest.permission.ACCESS_FINE_LOCATION]==true)"Location enabled. Tap Capture this corner." else "Allow precise location or enter each corner manually.")}
+ private fun fenceEditor(parent:LinearLayout,stored:JSONObject){
+  val box=resultPanel(parent);box.addView(txt("School fence",20f,ink,true))
+  box.addView(txt("Walk around the perimeter in order. At each corner or bend, capture your position or enter latitude, longitude on a separate line. The last corner connects to the first.",14f,muted))
+  val vertices=stored.optJSONArray("vertices")?:JSONArray()
+  val revision=stored.optString("revision","")
+  val prefs=getSharedPreferences("fence_survey",MODE_PRIVATE)
+  val draftKey=schoolId+"/"+accountId+"/"+revision
+  val saved=(0 until vertices.length()).joinToString("\n"){val v=vertices.getJSONArray(it);v.getString(0)+", "+v.getString(1)}
+  val edit=field(box,"Latitude, longitude",prefs.getString(draftKey,saved)?:saved)
+  edit.inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE;edit.setSingleLine(false);edit.minLines=4;edit.maxLines=12
+  edit.addTextChangedListener(object:android.text.TextWatcher{
+   override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+   override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){prefs.edit().putString(draftKey,s.toString()).apply()}
+   override fun afterTextChanged(s:android.text.Editable?){}
+  })
+  button(box,"Capture this corner"){
+   if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){fencePermissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION));return@button}
+   locationToken?.cancel();val ct=CancellationTokenSource();locationToken=ct;val g=generation;tell("Getting a fresh GPS position…")
+   val timer=android.os.Handler(android.os.Looper.getMainLooper());timer.postDelayed({if(!ct.token.isCancellationRequested){ct.cancel();if(edit.isAttachedToWindow)tell("No fresh position. Retry in an open area.")}},25000)
+   LocationServices.getFusedLocationProviderClient(this).getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY,ct.token).addOnSuccessListener{l->
+    if(g!=generation||ct.token.isCancellationRequested||!edit.isAttachedToWindow)return@addOnSuccessListener
+    ct.cancel();timer.removeCallbacksAndMessages(null)
+    if(l==null||l.isFromMockProvider||!l.hasAccuracy()||l.accuracy !in 0.1f..10f||(SystemClock.elapsedRealtimeNanos()-l.elapsedRealtimeNanos) !in 0L..15000000000L){tell("GPS is too uncertain for this corner. Retry or enter surveyed coordinates.");return@addOnSuccessListener}
+    edit.setText((edit.text.toString().trim()+"\n"+String.format(java.util.Locale.US,"%.7f, %.7f",l.latitude,l.longitude)).trim());edit.setSelection(edit.length());tell("Corner added. GPS accuracy ±"+l.accuracy.toInt()+" m.")
+   }.addOnFailureListener{ct.cancel();timer.removeCallbacksAndMessages(null);if(edit.isAttachedToWindow)tell("GPS unavailable. Retry or enter the corner coordinates.")}
+  }
+  button(box,"Preview school fence",true){
+   val v=runCatching{JSONArray().apply{edit.text.toString().lineSequence().filter{it.isNotBlank()}.forEach{line->
+    val pair=line.split(',');require(pair.size==2);val lat=pair[0].trim().toDouble();val lon=pair[1].trim().toDouble()
+    require(lat in -89.0..89.0 && lon in -180.0..180.0);put(JSONArray().put(lat).put(lon))
+   };require(length() in 3..96)}}.getOrNull()
+   if(v==null){tell("Enter 3–96 distinct corners in order, one latitude, longitude pair per line.");return@button}
+   val view=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;addView(FencePreview(this@CampusActivity,v),LinearLayout.LayoutParams(-1,dp(260)));addView(txt("Saving this outline pauses live presence for review. A gate outside the new fence edge must be set again.",14f,muted))}
+   AlertDialog.Builder(this).setTitle("Fence · "+v.length()+" corners").setView(view).setNegativeButton("Edit corners",null).setPositiveButton("Save school fence"){_,_->
+    val data=j("vertices" to v);if(revision.isNotEmpty())data.put("revision",revision)
+    launch("Validating and saving fence",{rpc("fence_save",data)}){prefs.edit().remove(draftKey).apply();home.put("live_enabled",false);dashboard();tell("Fence saved. Review campus attendance settings before enabling presence.")}
+   }.show()
+  }
+ }
  private fun settings(parent:LinearLayout,policy:JSONObject){
   val b=resultPanel(parent)
   val active=policy.optBoolean("enabled")
@@ -285,16 +327,13 @@ class CampusActivity:FragmentActivity(){
   b.addView(txt(if(live)"Campus presence enabled" else "Campus presence paused",18f,ink,true))
   val notice=field(b,"Staff notice version",policy.optString("notice_version",""))
   if(!active){
-   val lat=field(b,"Campus centre latitude",policy.optString("latitude",""))
-   val lon=field(b,"Campus centre longitude",policy.optString("longitude",""))
-   val radius=field(b,"Approved radius in metres",policy.optString("radius_m",""))
    val start=field(b,"Work starts (HH:mm, Ghana time)",policy.optString("work_start",""))
    val end=field(b,"Work ends (HH:mm, Ghana time)",policy.optString("work_end",""))
    val days=field(b,"Approved retention in days",policy.optString("retention_days",""))
    button(b,"Save campus settings"){
-    val data=runCatching{j("notice_version" to notice.text.toString().trim(),"latitude" to lat.text.toString().toDouble(),"longitude" to lon.text.toString().toDouble(),"radius_m" to radius.text.toString().toInt(),"work_start" to start.text.toString(),"work_end" to end.text.toString(),"retention_days" to days.text.toString().toInt(),"timezone" to "Africa/Accra")}.getOrNull()
-    if(data==null){tell("Enter the campus coordinates, radius, work hours and retention period.");return@button}
-    launch("Saving policy",{rpc("config_draft",data)}){loadHome()}
+    val data=runCatching{j("notice_version" to notice.text.toString().trim(),"work_start" to start.text.toString(),"work_end" to end.text.toString(),"retention_days" to days.text.toString().toInt(),"timezone" to "Africa/Accra")}.getOrNull()
+    if(data==null){tell("Enter the staff notice version, work hours and retention period.");return@button}
+    launch("Saving policy",{rpc("polygon_draft",data)}){loadHome()}
    }
   }
   if(live)button(b,"Pause campus presence"){confirm("Pause campus presence?","Staff will be unable to submit new campus presence signals."){launch("Pausing",{rpc("pause_campus")}){loadHome()}}}
@@ -364,7 +403,7 @@ class CampusActivity:FragmentActivity(){
   }
   if(!home.optBoolean("live_enabled")){tell("Live presence is not enabled by your school.");return}
   if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){permissionGeneration=generation;permissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION));return}
-  launch("Checking approved shift",{rpc("campus_config")}){v->
+  launch("Checking approved shift",{rpc("campus_polygon")}){v->
    val c=obj(v);if(!c.optBoolean("enabled")||!c.optBoolean("eligible")){tell("No eligible current shift or campus monitoring is disabled.");return@launch}
    confirm("Confirm campus presence","The app will obtain one fresh GPS reading. Only a reading inside the approved campus boundary is sent to the verification engine. No outside-campus coordinates are uploaded. Notice version: "+c.optString("notice_version")){
     verifyCampusIdentity(c)
@@ -410,8 +449,7 @@ class CampusActivity:FragmentActivity(){
    if(ct.token.isCancellationRequested)return@addOnSuccessListener
    ct.cancel();timeout.removeCallbacksAndMessages(null);if(g!=generation||!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))return@addOnSuccessListener
    if(l==null||!l.hasAccuracy()||l.accuracy<=0||l.accuracy>c.optDouble("max_accuracy_m",50.0)||l.isFromMockProvider||SystemClock.elapsedRealtimeNanos()-l.elapsedRealtimeNanos !in 0..30000000000L){tell("No usable fresh GPS fix. Presence not confirmed.");return@addOnSuccessListener}
-   val dist=FloatArray(1);Location.distanceBetween(l.latitude,l.longitude,c.getDouble("latitude"),c.getDouble("longitude"),dist)
-   if(dist[0]+l.accuracy>c.getDouble("radius_m")){launch("Withholding outside or uncertain signal",{rpc("pause_presence")}){rememberReply("Presence paused. Campus location could not be verified.")};return@addOnSuccessListener}
+   if(c.schoolFence().classify(l.latitude,l.longitude,l.accuracy.toDouble())!=1){launch("Withholding outside or uncertain signal",{rpc("pause_presence")}){rememberReply("Presence paused. Campus location could not be verified.")};return@addOnSuccessListener}
    val captured=java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",java.util.Locale.US).apply{timeZone=java.util.TimeZone.getTimeZone("UTC")}.format(java.util.Date(l.time))
    launch("Verifying campus presence",{rpc("publish_presence",j("notice_version" to c.getString("notice_version"),"monitoring_acknowledged" to true,"captured_at" to captured,"latitude" to l.latitude,"longitude" to l.longitude,"accuracy_m" to l.accuracy.toDouble(),"mock_location" to false))}){schoolStatus(it)}
   }.addOnFailureListener{if(ct.token.isCancellationRequested)return@addOnFailureListener;ct.cancel();timeout.removeCallbacksAndMessages(null);if(g==generation)tell("Location unavailable.")}}catch(_:Exception){ct.cancel();timeout.removeCallbacksAndMessages(null);tell("Location unavailable.")}

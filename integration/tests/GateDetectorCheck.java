@@ -1,10 +1,14 @@
 package com.holistic.staff.pilot;
 public class GateDetectorCheck {
-    static GateDetector newGate() { return new GateDetector(0,0,0.001,0); }
+    static GateDetector newGate() { return new GateDetector(0,0,new SchoolFence(new double[][]{{0,-.001},{0,.001},{.001,.001},{.001,-.001}})); }
     static GateDetector.Crossing fix(GateDetector gate,int east,int north,int accuracy,long ms) {
         return gate.accept(north / 111195.0,east / 111195.0,accuracy,ms);
     }
     public static void main(String[] args) {
+        SchoolFence concave=new SchoolFence(new double[][]{{0,0},{0,.002},{.001,.002},{.001,.001},{.002,.001},{.002,0}});
+        assert concave.classify(.0015,.0015,1)==-1;
+        assert concave.classify(.0005,.0015,1)==1;
+        assert concave.classify(.00101,.0015,5)==0;
         GateDetector g = newGate();
         assert fix(g,0,-8,3,0)==null;
         assert fix(g,0,-1,3,3000)==null;

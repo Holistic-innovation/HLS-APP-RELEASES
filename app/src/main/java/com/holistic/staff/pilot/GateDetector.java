@@ -1,28 +1,20 @@
 package com.holistic.staff.pilot;
 
 public final class GateDetector {
-    private final double gateLat, gateLon, metresPerDegreeLon, inwardEast, inwardNorth;
+    private final SchoolFence fence;
+    private final double gateX,gateY;
     private Fix previous;
-    private Boolean lastEntry;
-
-    public GateDetector(double gateLat, double gateLon, double centreLat, double centreLon) {
-        this.gateLat = gateLat;
-        this.gateLon = gateLon;
-        metresPerDegreeLon = 111195 * Math.cos(Math.toRadians(gateLat));
-        double east = (centreLon - gateLon) * metresPerDegreeLon;
-        double north = (centreLat - gateLat) * 111195;
-        double norm = Math.hypot(east, north);
-        if (norm < 10) throw new IllegalArgumentException("Campus centre too close to gate");
-        inwardEast = east / norm;
-        inwardNorth = north / norm;
+    public GateDetector(double gateLat,double gateLon,SchoolFence fence){
+        this.fence=fence; gateX=fence.east(gateLon); gateY=fence.north(gateLat);
     }
-
     private static final class Fix {
-        final double along, across;
+        final double east, north;
+        final int side;
         final long time;
-        Fix(double along, double across, long time) {
-            this.along = along;
-            this.across = across;
+        Fix(double east, double north, long time,int side) {
+            this.side = side;
+            this.east = east;
+            this.north = north;
             this.time = time;
         }
     }
@@ -38,26 +30,19 @@ public final class GateDetector {
 
     public Crossing accept(double latitude, double longitude, double accuracy, long time) {
         if (!(accuracy >= 0 && accuracy <= 12)) return null;
-        double east = (longitude - gateLon) * metresPerDegreeLon;
-        double north = (latitude - gateLat) * 111195;
-        Fix next = new Fix(east * inwardEast + north * inwardNorth,
-                           east * inwardNorth - north * inwardEast, time);
-        if (Math.abs(next.along) < Math.max(4, accuracy)) return null;
-        Fix old = previous;
-        if (old != null && time <= old.time) return null;
-        previous = next;
-        if (old == null) return null;
-        double seconds = (time - old.time) / 1000.0;
-        if (seconds > 35) { lastEntry = null; return null; }
-        if (next.along * old.along >= 0) return null;
-        double distance = Math.hypot(next.along - old.along, next.across - old.across);
-        double fraction = -old.along / (next.along - old.along);
-        double offset = old.across + (next.across - old.across) * fraction;
-        if (Math.abs(offset) > 8) { lastEntry = null; return null; }
-        if (seconds < 1 || distance > 50 || distance / seconds > 4) return null;
-        boolean entry = next.along > 0;
-        if (lastEntry != null && lastEntry == entry) return null;
-        lastEntry = entry;
+        int side=fence.classify(latitude,longitude,Math.max(4,accuracy));
+        if(side==0)return null;
+        Fix next=new Fix(fence.east(longitude),fence.north(latitude),time,side);
+        Fix old=previous;
+        if(old!=null && time<=old.time)return null;
+        previous=next;
+        if(old==null || old.side==side)return null;
+        double seconds=(time-old.time)/1000.0;
+        double distance=Math.hypot(next.east-old.east,next.north-old.north);
+        if(seconds<1 || seconds>35 || distance>50 || distance/seconds>4)return null;
+        double fraction=fence.gateFraction(old.east,old.north,next.east,next.north,gateX,gateY);
+        if(Double.isNaN(fraction))return null;
+        boolean entry=side>0;
         return new Crossing(entry, old.time + Math.round((time - old.time) * fraction));
     }
 }

@@ -68,8 +68,8 @@ class GateService:Service(){
  }}
  private val refresh=object:Runnable{override fun run(){
   val a=auth?:return
-  worker.execute{val c=runCatching{a.call("gate_watch")}.getOrNull()
-   handler.post{if(running){if(c==null||!c.optBoolean("ready")||listOf("shift_id","revision","notice_version").any{c.optString(it)!=config.optString(it)})stopWatch()
+  worker.execute{val c=runCatching{a.call("gate_watch_v2")}.getOrNull()
+   handler.post{if(running){if(c==null||!c.optBoolean("ready")||listOf("shift_id","revision","notice_version","fence_revision").any{c.optString(it)!=config.optString(it)})stopWatch()
    else {configure(c);handler.postDelayed(this,25000)}}}
   }
  }}
@@ -83,7 +83,7 @@ class GateService:Service(){
   startForeground(7104,note)
   auth=session;val c=initial
   if(auth==null||c==null||checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){stopWatch();return START_NOT_STICKY}
-  configure(c);detector=GateDetector(c.getDouble("gate_lat"),c.getDouble("gate_lon"),c.getDouble("latitude"),c.getDouble("longitude"));running=true
+  configure(c);detector=GateDetector(c.getDouble("gate_lat"),c.getDouble("gate_lon"),c.schoolFence());running=true
   val req=LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY,3000).setMinUpdateIntervalMillis(1500).build()
   fused.requestLocationUpdates(req,cb,Looper.getMainLooper()).addOnFailureListener{stopWatch()}
   handler.post(tick);handler.postDelayed(refresh,25000)
@@ -94,9 +94,9 @@ class GateService:Service(){
   if(l.isFromMockProvider||!l.hasAccuracy()||l.accuracy !in 0f..minOf(12f,config.getDouble("max_accuracy_m").toFloat())||(SystemClock.elapsedRealtimeNanos()-l.elapsedRealtimeNanos) !in 0L..10000000000L)return
   val crossing=detector.accept(l.latitude,l.longitude,l.accuracy.toDouble(),l.elapsedRealtimeNanos/1000000)?:return
   val event=JSONObject().put("id",UUID.randomUUID().toString()).put("direction",crossing.direction).put("seen_at",Instant.ofEpochMilli(serverOffset+crossing.time).toString())
-  for(key in listOf("shift_id","revision","notice_version"))event.put(key,config.getString(key))
+  for(key in listOf("shift_id","revision","notice_version","fence_revision"))event.put(key,config.getString(key))
   val a=auth?:return
-  worker.execute{val saved=runCatching{a.call("gate_event",event)}.recoverCatching{a.call("gate_event",event)}.getOrNull()?.optBoolean("saved")==true
+  worker.execute{val saved=runCatching{a.call("gate_event_v2",event)}.recoverCatching{a.call("gate_event_v2",event)}.getOrNull()?.optBoolean("saved")==true
    if(!saved)handler.post{if(running){android.widget.Toast.makeText(this,"Crossing could not be saved. Recording stopped.",android.widget.Toast.LENGTH_LONG).show();stopWatch()}}}
  }
  override fun onDestroy(){running=false;handler.removeCallbacksAndMessages(null);fused.removeLocationUpdates(cb);worker.shutdown();session=null;initial=null;auth=null;stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy()}
