@@ -1,0 +1,27 @@
+name: Export official Android verification tools
+on:
+  push:
+    branches: [parent-android-offline-signing-tools]
+    paths: ['.github/workflows/export-android-verification-tools.yml']
+permissions:
+  contents: read
+jobs:
+  tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Collect runner SDK tools only (no secrets)
+        run: |
+          set -euo pipefail
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          mkdir -p sdk-tools
+          cp "$tools/lib/apksigner.jar" "$tools/zipalign" "$tools/aapt" sdk-tools/
+          if [ -d "$tools/lib64" ]; then cp -r "$tools/lib64" sdk-tools/; fi
+          cd sdk-tools
+          sha256sum apksigner.jar zipalign aapt > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: official-android-tools
+          path: sdk-tools/
+          retention-days: 1
+          if-no-files-found: error
