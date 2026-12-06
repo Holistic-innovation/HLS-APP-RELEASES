@@ -1,0 +1,156 @@
+name: Parent Excellence Android hotfix
+on:
+  push:
+    branches: [parent-excellence-hotfix]
+    paths: ['.github/workflows/parent-excellence-hotfix.yml']
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: 'Approve building a signed candidate (not publication)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download exact production baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o original.apk 'https://github.com/Holistic-innovation/HLS-APP-RELEASES/releases/download/parent-v.2.0.8/HLS-parent-2.0.8.apk'
+          echo '31bf28fe41f2344b066a482a1de4d7017d8b55977bb3711e23e3f7a59768e312  original.apk' | sha256sum -c -
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          test -x "$tools/apksigner" && test -x "$tools/zipalign" && test -x "$tools/aapt"
+          echo "$tools" >> "$GITHUB_PATH"
+          "$tools/apksigner" verify --print-certs original.apk > original-cert.txt
+          grep -Fqi 'c41edecaabf2eb6d26ce16c1bdb1e92fc0934ac52ea3b3d5b8c12e9f0b9f5fc2' original-cert.txt
+          "$tools/aapt" dump badging original.apk > original-badging.txt
+          grep -F "package: name='com.holisticacademy.parv20' versionCode='200008' versionName='2.0.8'" original-badging.txt
+      - name: Patch only the two tested functions and upgrade metadata
+        shell: python
+        run: |
+          import hashlib, pathlib, struct, zipfile, subprocess
+          def sha(x): return hashlib.sha256(x).hexdigest()
+          def require(ok, message):
+              if not ok: raise RuntimeError(message)
+          paths = {
+              'assets/www/app.js': (
+                  '428263787ffa20660091da3592ebc46cd452460a2f7d2064c20ac265cca33b12',
+                  'fb3c187fe6232aa27d1f4ed87919b03f14a634b0722a9f35f17bfd99595c8227',
+                  [
+                      ("function pageExperience(){setMain(", "function pageExperience(){const existing=$('#parentExperienceRoot'),owner=String(core.state().identity?.login_id||'');if(existing&&existing.dataset.experienceOwner===owner)return;setMain("),
+                      ("HolisticExperienceClient.mount(core,$('#parentExperienceRoot'),'HOLISTIC_PARENT_EXPERIENCE','parent')}", "const root=$('#parentExperienceRoot');root.dataset.experienceOwner=owner;HolisticExperienceClient.mount(core,root,'HOLISTIC_PARENT_EXPERIENCE','parent')}")
+                  ]),
+              'assets/www/experience-client.js': (
+                  '124de113d80d3b2a5188941ce0c427d8add84ffd4ed2d10c06246a2bfd74b183',
+                  '14d777f9c81a8eafcce12c0e25ac07628ac632350c2974319f53caf58779be9e',
+                  [
+                      ("const finish=()=>{s[code].game_completed=true;", "const finish=()=>{const s=state();s[code]=s[code]||{};s[code].game_completed=true;"),
+                      ("next?.addEventListener('click',()=>{if(!(s[code].game_completed||s[code].game_done))", "next?.addEventListener('click',()=>{const current=state()[code]||{};if(!(current.game_completed||current.game_done))")
+                  ])
+          }
+          signature = {'META-INF/HOLISTIC.SF','META-INF/HOLISTIC.RSA','META-INF/MANIFEST.MF'}
+          original = {}
+          with zipfile.ZipFile('original.apk') as source, zipfile.ZipFile('unsigned.apk','w') as target:
+              require(len(source.namelist()) == len(set(source.namelist())), 'Duplicate ZIP entry')
+              for info in source.infolist():
+                  name=info.filename
+                  if name in signature: continue
+                  data=source.read(info)
+                  original[name]=sha(data)
+                  if name in paths:
+                      oldhash,newhash,pairs=paths[name]
+                      require(sha(data)==oldhash, 'Unexpected baseline: '+name)
+                      s=data.decode('utf-8')
+                      for old,new in pairs:
+                          require(s.count(old)==1, 'Patch anchor mismatch: '+name)
+                          s=s.replace(old,new,1)
+                      data=s.encode('utf-8')
+                      require(sha(data)==newhash,'Unexpected patched result: '+name)
+                      p=pathlib.Path(name).name
+                      pathlib.Path(p).write_bytes(data)
+                      subprocess.run(['node','--check',p],check=True)
+                  elif name=='AndroidManifest.xml':
+                      require(sha(data)=='2882388b97491d2febcd77dcb7c077a7f816213a1d832aaacc7df99a13404bee','Unexpected manifest')
+                      data=bytearray(data)
+                      require(struct.unpack_from('<I',data,1540)[0]==200008,'Unexpected version code')
+                      struct.pack_into('<I',data,1540,200009)
+                      data=bytes(data)
+                      require(sha(data)=='23f96ac3e058664ea3e21cbbc8278f1f1a3621ebcb6dc8b9c6d137f41b8f116b','Unexpected new manifest')
+                  target.writestr(info,data)
+          with zipfile.ZipFile('unsigned.apk') as z:
+              now={n:sha(z.read(n)) for n in z.namelist()}
+          require(set(now)==set(original),'APK entry set changed')
+          changed={n for n in now if now[n]!=original[n]}
+          require(changed==set(paths)|{'AndroidManifest.xml'},'Unexpected changed files: '+str(changed))
+          require(len(original)==381,'Unexpected file count')
+          pathlib.Path('audit.txt').write_text('381 non-signature entries: 378 byte-identical; two tested Parent Excellence scripts; one versionCode field.\nPackage unchanged; signature not yet applied.\n')
+          print(pathlib.Path('audit.txt').read_text())
+      - name: Align and validate unsigned candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          zipalign -f -p 4 unsigned.apk aligned.apk
+          zipalign -c -p 4 aligned.apk
+          aapt dump badging aligned.apk > candidate-badging.txt
+          grep -F "package: name='com.holisticacademy.parv20' versionCode='200009' versionName='2.0.8'" candidate-badging.txt
+          python - <<'PY'
+          import zipfile,hashlib
+          def entries(p):
+              with zipfile.ZipFile(p) as z: return {n:hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist()}
+          assert entries('unsigned.apk')==entries('aligned.apk')
+          PY
+          cat audit.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Store audit report only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: parent-excellence-audit
+          path: |
+            audit.txt
+            original-cert.txt
+            original-badging.txt
+            candidate-badging.txt
+          retention-days: 7
+      - name: Sign approved candidate using existing release key
+        if: github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          KEY_B64: ${{ secrets.PARENT_RELEASE_P12_BASE64 }}
+          KEY_PASSWORD: ${{ secrets.PARENT_RELEASE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KEY_B64" && test -n "$KEY_PASSWORD" || { echo 'Existing Parent release signing secrets must be configured.'; exit 1; }
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEY_B64" | base64 --decode > "$key"
+          unset KEY_B64
+          apksigner sign --ks "$key" --ks-type PKCS12 --ks-pass env:KEY_PASSWORD --key-pass env:KEY_PASSWORD --v1-signing-enabled true --v2-signing-enabled true --out HLS-parent-2.0.8-excellence-fix1.apk aligned.apk
+          apksigner verify --verbose --print-certs HLS-parent-2.0.8-excellence-fix1.apk > candidate-cert.txt
+          grep -Fqi 'c41edecaabf2eb6d26ce16c1bdb1e92fc0934ac52ea3b3d5b8c12e9f0b9f5fc2' candidate-cert.txt
+          zipalign -c -p 4 HLS-parent-2.0.8-excellence-fix1.apk
+          aapt dump badging HLS-parent-2.0.8-excellence-fix1.apk | grep -F "package: name='com.holisticacademy.parv20' versionCode='200009' versionName='2.0.8'"
+          python - <<'PY'
+          import zipfile,hashlib,re
+          def entries(p):
+              with zipfile.ZipFile(p) as z:
+                  return {n:hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if not re.fullmatch(r'META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|DSA|EC))',n,re.I)}
+          assert entries('aligned.apk')==entries('HLS-parent-2.0.8-excellence-fix1.apk')
+          PY
+          sha256sum HLS-parent-2.0.8-excellence-fix1.apk > SHA256SUMS.txt
+          echo 'Signed candidate verified. Device upgrade test and separate release approval still required.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Save signed candidate for manual approval
+        if: github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: parent-excellence-signed-candidate
+          path: |
+            HLS-parent-2.0.8-excellence-fix1.apk
+            SHA256SUMS.txt
+            candidate-cert.txt
+            audit.txt
+          if-no-files-found: error
+          retention-days: 7
