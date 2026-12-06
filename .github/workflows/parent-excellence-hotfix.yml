@@ -20,7 +20,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl -fL --retry 3 -o original.apk 'https://github.com/Holistic-innovation/HLS-APP-RELEASES/releases/download/parent-v2.0.8/HLS-parent-2.0.8.apk'
+          curl -fL --retry 3 -o original.apk 'https://github.com/Holistic-innovation/HLS-APP-RELEASES/releases/download/parent-v.2.0.8/HLS-parent-2.0.8.apk'
           echo '31bf28fe41f2344b066a482a1de4d7017d8b55977bb3711e23e3f7a59768e312  original.apk' | sha256sum -c -
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           test -x "$tools/apksigner" && test -x "$tools/zipalign" && test -x "$tools/aapt"
