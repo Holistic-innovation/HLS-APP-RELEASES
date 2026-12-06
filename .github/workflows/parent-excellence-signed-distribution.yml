@@ -1,0 +1,78 @@
+name: Publish verified Parent Excellence signed candidate
+on:
+  push:
+    branches: [parent-excellence-signed-distribution]
+    paths: ['.github/workflows/parent-excellence-signed-distribution.yml']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Retrieve trusted baseline
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o original.apk 'https://github.com/Holistic-innovation/HLS-APP-RELEASES/releases/download/parent-v.2.0.8/HLS-parent-2.0.8.apk'
+          echo '31bf28fe41f2344b066a482a1de4d7017d8b55977bb3711e23e3f7a59768e312  original.apk' | sha256sum -c -
+      - name: Reproduce exact previously signed APK without key material
+        shell: python
+        run: |
+          import zipfile,struct,zlib,base64,json,hashlib,pathlib,io
+          a=pathlib.Path('original.apk').read_bytes()
+          payload=json.loads(zlib.decompress(base64.b64decode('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')))
+          def apply(x,ops):
+              out=bytearray();last=0
+              for i,j,v in ops:
+                  assert last<=i<=j<=len(x)
+                  out.extend(x[last:i]);out.extend(base64.b64decode(v));last=j
+              out.extend(x[last:]);return bytes(out)
+          with zipfile.ZipFile(io.BytesIO(a)) as x:
+              assert set(payload['entries'])=={'AndroidManifest.xml','assets/www/app.js','assets/www/experience-client.js','META-INF/HOLISTIC.SF','META-INF/HOLISTIC.RSA','META-INF/MANIFEST.MF'}
+              out=bytearray();central=bytearray();pos=x.start_dir
+              block=a[x.start_dir-8192:x.start_dir]
+              for info in x.infolist():
+                  off=info.header_offset;n,e=struct.unpack_from('<HH',a,off+26)
+                  hdr=bytearray(a[off:off+30+n+e])
+                  data=a[off+30+n+e:off+30+n+e+info.compress_size]
+                  crc=info.CRC;size=info.file_size
+                  if info.filename in payload['entries']:
+                      content=apply(x.read(info),payload['entries'][info.filename])
+                      co=zlib.compressobj(9 if info.filename.startswith('META-INF/') else 6,zlib.DEFLATED,-15)
+                      data=co.compress(content)+co.flush();crc=zlib.crc32(content);size=len(content)
+                      struct.pack_into('<III',hdr,14,crc,len(data),size)
+                  n,e,c=struct.unpack_from('<HHH',a,pos+28);end=pos+46+n+e+c
+                  ch=bytearray(a[pos:end]);pos=end
+                  struct.pack_into('<III',ch,16,crc,len(data),size);struct.pack_into('<I',ch,42,len(out))
+                  central.extend(ch);out.extend(hdr);out.extend(data)
+              out.extend(bytes(x.start_dir-8192-len(out)));out.extend(apply(block,payload['signing']))
+              out.extend(central);out.extend(a[pos:])
+          assert hashlib.sha256(out).hexdigest()=='139426f7431bb90d1adc766b285267abd9aba096611f07e7b3526e8b8b822a13'
+          with zipfile.ZipFile(io.BytesIO(a)) as old,zipfile.ZipFile(io.BytesIO(out)) as new:
+              assert old.namelist()==new.namelist()
+              assert {n for n in old.namelist() if old.read(n)!=new.read(n)}==set(payload['entries'])
+              assert new.testzip() is None
+          pathlib.Path('HLS-parent-2.0.8-excellence-fix1.apk').write_bytes(out)
+          print('Exact signed candidate reconstructed; SHA-256 and entry scope verified.')
+      - name: Verify original signing certificate and package
+        run: |
+          set -euo pipefail
+          apk=HLS-parent-2.0.8-excellence-fix1.apk
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee candidate-cert.txt
+          grep -Fqi 'c41edecaabf2eb6d26ce16c1bdb1e92fc0934ac52ea3b3d5b8c12e9f0b9f5fc2' candidate-cert.txt
+          "$tools/zipalign" -c -p 4 "$apk"
+          "$tools/aapt" dump badging "$apk" | grep -F "package: name='com.holisticacademy.parv20' versionCode='200009' versionName='2.0.8'"
+          sha256sum "$apk" > SHA256SUMS.txt
+      - name: Publish separate PTA pilot prerelease (leave stable release unchanged)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=parent-v2.0.8-excellence-fix1
+          gh release create "$tag" HLS-parent-2.0.8-excellence-fix1.apk SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "HOLISTIC PARENT 2.0.8 — Parent Excellence pilot correction" --notes "Owner-authorized pilot for PTA. Exact signed APK verified against the existing production signing certificate and package identity. Only Parent Excellence and versionCode changed. Physical-device acceptance and live-account synchronization remain to be tested. Existing stable release and App Centre routing unchanged."
+      - name: Verify public download checksum
+        run: |
+          set -euo pipefail
+          curl -fL --retry 5 --retry-all-errors -o downloaded.apk "https://github.com/$GITHUB_REPOSITORY/releases/download/parent-v2.0.8-excellence-fix1/HLS-parent-2.0.8-excellence-fix1.apk"
+          echo '139426f7431bb90d1adc766b285267abd9aba096611f07e7b3526e8b8b822a13  downloaded.apk' | sha256sum -c -
