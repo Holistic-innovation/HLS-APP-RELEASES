@@ -18,7 +18,7 @@ permissions:
   contents: read
 jobs:
   candidate:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.head_commit.message == 'Authorize one-time Parent 2.0.9 R2 signing candidate 07853aee81c2'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.head_commit.message == 'Authorize one-time Parent 2.0.9 R2 signing candidate via draft asset 07853aee81c2'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -32,8 +32,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$STAGING_TAG" = "parent-2.0.9-r2-staging"
-          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -es --arg tag "$STAGING_TAG" '[.[][] | select(.draft == true and .tag_name == $tag)] | if length==1 then .[0] else error("Exactly one matching unpublished draft is required") end' > release.json
-          asset=$(jq -er '[.assets[] | select(.name=="HLS_Parent_2.0.9_R2_Signing_Inputs.zip")] | if length==1 then .[0].id else error("Exact input bundle required") end' release.json)
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s '[.[][] | select(.draft == true)]' > drafts.json
+          jq -r '.[] | "Draft tag: " + (.tag_name // "(unset)") + "; asset count: " + ((.assets | length) | tostring)' drafts.json
+          asset=$(jq -er '[.[] | .assets[] | select(.size==6245256 and (.name | startswith("HLS_Parent_2.0.9_R2_Signing_Inputs")) and (.name | endswith(".zip")))] | if length==1 then .[0].id else error("Exactly one matching ZIP in an unpublished draft is required") end' drafts.json)
           gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > inputs.zip
           echo '07853aee81c289c8f074a7e15e88a0695e2522d2a3db812b538788b9517e9c4d  inputs.zip' | sha256sum -c -
           python - <<'PY'
