@@ -1,0 +1,163 @@
+name: Parent 2.0.9 R2 secure signing
+on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: 'Numeric ID of the private draft release containing the exact signing-input ZIP'
+        required: true
+        type: string
+      sign:
+        description: 'Authorize signing a candidate only, not publishing'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # Needed to see the unpublished draft; this job never edits or publishes a release.
+    steps:
+      - name: Retrieve exact input bundle from unpublished draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.release_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > release.json
+          jq -e '.draft == true' release.json >/dev/null
+          asset=$(jq -er '[.assets[] | select(.name=="HLS_Parent_2.0.9_R2_Signing_Inputs.zip")] | if length==1 then .[0].id else error("Exact input bundle required") end' release.json)
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > inputs.zip
+          echo '07853aee81c289c8f074a7e15e88a0695e2522d2a3db812b538788b9517e9c4d  inputs.zip' | sha256sum -c -
+          python - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('inputs.zip') as z:
+              assert set(z.namelist())=={'HLS_Parent_2.0.9.apk','HLS_Parent_2.0.9_R2_Android_Asset_Patch.zip'} and len(z.namelist())==2
+              assert z.testzip() is None
+              z.extractall()
+          PY
+          echo '8be8e23a7eb927c1961518ffd71724624f2d83319037899bbd1ba6377b7bde4e  HLS_Parent_2.0.9.apk' | sha256sum -c -
+          echo 'f6b9e8fc5a51ef00738e853968f9ffd1e5c5e339a1aec1e6d6eec996922bc  HLS_Parent_2.0.9_R2_Android_Asset_Patch.zip' | sha256sum -c -
+      - name: Verify baseline certificate and Android identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          test -x "$tools/apksigner" && test -x "$tools/zipalign" && test -x "$tools/aapt"
+          echo "$tools" >> "$GITHUB_PATH"
+          "$tools/apksigner" verify --verbose --print-certs HLS_Parent_2.0.9.apk > original-cert.txt
+          grep -Fqi 'Signer #1 certificate SHA-256 digest: c41edecaabf2eb6d26ce16c1bdb1e92fc0934ac52ea3b3d5b8c12e9f0b9f5fc2' original-cert.txt
+          test "$(grep -c 'certificate SHA-256 digest:' original-cert.txt)" -eq 1
+          "$tools/aapt" dump badging HLS_Parent_2.0.9.apk > original-badging.txt
+          grep -F "package: name='com.holisticacademy.parv20' versionCode='200009' versionName='2.0.9'" original-badging.txt
+      - name: Rebuild candidate with only the approved asset overlay
+        shell: python
+        run: |
+          import zipfile, struct, re, hashlib, subprocess, pathlib
+          def sha(data): return hashlib.sha256(data).hexdigest()
+          signature=re.compile(r'META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|DSA|EC))',re.I)
+          allowed={'assets/www/app.js','assets/www/app.css','assets/www/experience-client.js','assets/www/index.html','assets/www/service-worker.js'}
+          original={}
+          with zipfile.ZipFile('HLS_Parent_2.0.9.apk') as src, zipfile.ZipFile('HLS_Parent_2.0.9_R2_Android_Asset_Patch.zip') as patch, zipfile.ZipFile('unsigned.apk','w') as dst:
+              assert src.testzip() is None and patch.testzip() is None
+              assert len(src.namelist())==len(set(src.namelist()))
+              assert len(patch.namelist())==len(set(patch.namelist()))
+              assert {n for n in patch.namelist() if n.startswith('assets/')}==allowed
+              assert allowed.issubset(src.namelist())
+              for info in src.infolist():
+                  n=info.filename
+                  if signature.fullmatch(n): continue
+                  data=src.read(n)
+                  original[n]=sha(data)
+                  if n in allowed:
+                      data=patch.read(n)
+                      if n.endswith('.js'):
+                          local=pathlib.Path(n).name
+                          pathlib.Path(local).write_bytes(data)
+                          subprocess.run(['node','--check',local],check=True)
+                  elif n=='AndroidManifest.xml':
+                      assert sha(data)=='2b1770b24abd679a8f8b70b8128cf12cffead20e122dc559f1880c44f76cf282'
+                      data=bytearray(data)
+                      assert struct.unpack_from('<I',data,1540)[0]==200009
+                      struct.pack_into('<I',data,1540,200010)
+                      data=bytes(data)
+                      assert sha(data)=='9ebc7e253fb50c00a54427f00dfc52ec357db551c3bc1784501f02f3a9f8d502'
+                  dst.writestr(info,data)
+          with zipfile.ZipFile('unsigned.apk') as z:
+              assert z.testzip() is None
+              actual={n:sha(z.read(n)) for n in z.namelist()}
+          assert original.keys()==actual.keys()
+          changed={n for n in actual if actual[n]!=original[n]}
+          assert changed==allowed|{'AndroidManifest.xml'}
+          assert len(actual)==381 and len(changed)==6
+          pathlib.Path('audit.txt').write_text('Parent 2.0.9 R2: 381 non-signature entries; 375 byte-identical; five approved assets and versionCode 200010 changed. Physical-device and report-parity tests still required.\n'+'\n'.join(sorted(changed))+'\n')
+      - name: Align and verify unsigned candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          zipalign -f -p 4 unsigned.apk aligned.apk
+          zipalign -c -p 4 aligned.apk
+          aapt dump badging aligned.apk > candidate-badging.txt
+          grep -F "package: name='com.holisticacademy.parv20' versionCode='200010' versionName='2.0.9'" candidate-badging.txt
+          python - <<'PY'
+          import zipfile,hashlib
+          def entries(p):
+              with zipfile.ZipFile(p) as z: return {n:hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist()}
+          assert entries('unsigned.apk')==entries('aligned.apk')
+          PY
+          cat audit.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Save pre-sign audit
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: parent-2.0.9-r2-audit
+          path: |
+            audit.txt
+            original-cert.txt
+            original-badging.txt
+            candidate-badging.txt
+          retention-days: 7
+      - name: Securely sign authorized candidate
+        if: inputs.sign
+        env:
+          KEY_B64: ${{ secrets.PARENT_RELEASE_P12_BASE64 }}
+          KEY_PASSWORD: ${{ secrets.PARENT_RELEASE_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$KEY_B64" && test -n "$KEY_PASSWORD" || { echo 'Original signing secrets are not configured.'; exit 1; }
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEY_B64" | base64 --decode > "$key"
+          unset KEY_B64
+          apksigner sign --ks "$key" --ks-type PKCS12 --ks-pass env:KEY_PASSWORD --key-pass env:KEY_PASSWORD --v1-signing-enabled true --v2-signing-enabled true --out HLS_Parent_2.0.9_R2.apk aligned.apk
+          apksigner verify --verbose --print-certs HLS_Parent_2.0.9_R2.apk > candidate-cert.txt
+          grep -Fqi 'Signer #1 certificate SHA-256 digest: c41edecaabf2eb6d26ce16c1bdb1e92fc0934ac52ea3b3d5b8c12e9f0b9f5fc2' candidate-cert.txt
+          test "$(grep -c 'certificate SHA-256 digest:' candidate-cert.txt)" -eq 1
+          zipalign -c -p 4 HLS_Parent_2.0.9_R2.apk
+          aapt dump badging HLS_Parent_2.0.9_R2.apk | grep -F "package: name='com.holisticacademy.parv20' versionCode='200010' versionName='2.0.9'"
+          python - <<'PY'
+          import zipfile,hashlib,re
+          sig=re.compile(r'META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|DSA|EC))',re.I)
+          def entries(p):
+              with zipfile.ZipFile(p) as z: return {n:hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if not sig.fullmatch(n)}
+          assert entries('aligned.apk')==entries('HLS_Parent_2.0.9_R2.apk')
+          PY
+          sha256sum HLS_Parent_2.0.9_R2.apk > SHA256SUMS.txt
+          echo 'Signed candidate verified; no publication performed. Physical upgrade and report-parity tests required.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Save signed candidate only
+        if: inputs.sign
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: parent-2.0.9-r2-signed-candidate
+          path: |
+            HLS_Parent_2.0.9_R2.apk
+            SHA256SUMS.txt
+            candidate-cert.txt
+            audit.txt
+          if-no-files-found: error
+          retention-days: 7
