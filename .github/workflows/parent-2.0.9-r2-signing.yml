@@ -2,9 +2,10 @@ name: Parent 2.0.9 R2 secure signing
 on:
   workflow_dispatch:
     inputs:
-      release_id:
-        description: 'Numeric ID of the private draft release containing the exact signing-input ZIP'
+      staging_tag:
+        description: 'Unpublished draft release tag containing the exact signing-input ZIP'
         required: true
+        default: parent-2.0.9-r2-staging
         type: string
       sign:
         description: 'Authorize signing a candidate only, not publishing'
@@ -23,13 +24,12 @@ jobs:
       - name: Retrieve exact input bundle from unpublished draft
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_ID: ${{ inputs.release_id }}
+          STAGING_TAG: ${{ inputs.staging_tag }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > release.json
-          jq -e '.draft == true' release.json >/dev/null
+          test "$STAGING_TAG" = "parent-2.0.9-r2-staging"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -es --arg tag "$STAGING_TAG" '[.[][] | select(.draft == true and .tag_name == $tag)] | if length==1 then .[0] else error("Exactly one matching unpublished draft is required") end' > release.json
           asset=$(jq -er '[.assets[] | select(.name=="HLS_Parent_2.0.9_R2_Signing_Inputs.zip")] | if length==1 then .[0].id else error("Exact input bundle required") end' release.json)
           gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > inputs.zip
           echo '07853aee81c289c8f074a7e15e88a0695e2522d2a3db812b538788b9517e9c4d  inputs.zip' | sha256sum -c -
