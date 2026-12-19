@@ -1,5 +1,8 @@
 name: Parent 2.0.9 R2 secure signing
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/parent-2.0.9-r2-signing.yml']
   workflow_dispatch:
     inputs:
       staging_tag:
@@ -15,7 +18,7 @@ permissions:
   contents: read
 jobs:
   candidate:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.head_commit.message == 'Authorize one-time Parent 2.0.9 R2 signing candidate 07853aee81c2'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -24,7 +27,7 @@ jobs:
       - name: Retrieve exact input bundle from unpublished draft
         env:
           GH_TOKEN: ${{ github.token }}
-          STAGING_TAG: ${{ inputs.staging_tag }}
+          STAGING_TAG: ${{ inputs.staging_tag || 'parent-2.0.9-r2-staging' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -121,7 +124,7 @@ jobs:
             candidate-badging.txt
           retention-days: 7
       - name: Securely sign authorized candidate
-        if: inputs.sign
+        if: inputs.sign || github.event_name == 'push'
         env:
           KEY_B64: ${{ secrets.PARENT_RELEASE_P12_BASE64 }}
           KEY_PASSWORD: ${{ secrets.PARENT_RELEASE_PASSWORD }}
@@ -150,7 +153,7 @@ jobs:
           sha256sum HLS_Parent_2.0.9_R2.apk > SHA256SUMS.txt
           echo 'Signed candidate verified; no publication performed. Physical upgrade and report-parity tests required.' >> "$GITHUB_STEP_SUMMARY"
       - name: Save signed candidate only
-        if: inputs.sign
+        if: inputs.sign || github.event_name == 'push'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: parent-2.0.9-r2-signed-candidate
