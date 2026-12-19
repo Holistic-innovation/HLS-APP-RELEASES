@@ -41,7 +41,7 @@ jobs:
               z.extractall()
           PY
           echo '8be8e23a7eb927c1961518ffd71724624f2d83319037899bbd1ba6377b7bde4e  HLS_Parent_2.0.9.apk' | sha256sum -c -
-          echo 'f6b9e8fc5a51ef00738e853968f9ffd1e5c5e339a1aec1e6d6eec996922bc  HLS_Parent_2.0.9_R2_Android_Asset_Patch.zip' | sha256sum -c -
+          echo 'f6b9e8fc5a51ef00738e853968f9ffd1e5ac5a5e339a1aec1e6d6eec996922bc  HLS_Parent_2.0.9_R2_Android_Asset_Patch.zip' | sha256sum -c -
       - name: Verify baseline certificate and Android identity
         shell: bash
         run: |
